@@ -98,6 +98,10 @@ namespace MazeEscape
             foreach (ClientSession m in room.Members) m.Send(joined);
 
             Log.Info($"[방] {code} 입장 - {s.Tag} ({room.Members.Count}/{Room.CAPACITY})");
+
+            // 두 명이 모이면 바로 시작합니다
+            if (room.Members.Count == Room.CAPACITY)
+                room.StartGame(GameServer.Instance.Loop.NowMs);
         }
 
         // ═══════════════════════════════════════
