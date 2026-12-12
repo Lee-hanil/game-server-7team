@@ -9,7 +9,8 @@ namespace MazeEscape
     /// <summary>DB 들을 한 곳에서 꺼내 쓰기 위한 묶음</summary>
     public static class Db
     {
-        public static MySqlStore MySql { get; } = new();
+        public static MySqlStore   MySql { get; } = new();
+        public static RedisRanking Redis { get; } = new();
     }
 
     public abstract record SaveJob;
@@ -117,9 +118,33 @@ namespace MazeEscape
 
             if (rec.Status != "CLEAR") return;
 
-            var (rank, total) = await Db.MySql.RankOfAsync(rec.StageId, rec.TeamScore, rec.ClearTimeMs ?? 0, rec.Attempts, rec.MatchId);
-            List<RankEntry> top = await Db.MySql.TopAsync(rec.StageId, 10);
-            NotifyRank(rec, saved: true, rank, total, top, "");
+            // ── Redis 랭킹 갱신 (클리어한 판만) ──
+            var entry = new RankEntry
+            {
+                MatchId = rec.MatchId, Nicknames = rec.Nicknames, TeamScore = rec.TeamScore,
+                ClearTimeMs = rec.ClearTimeMs ?? 0, Attempts = rec.Attempts,
+            };
+
+            if (Db.Redis.Available)
+            {
+                try
+                {
+                    await Db.Redis.AddAsync(rec.StageId, entry);
+                    var (rank, total) = await Db.Redis.RankOfAsync(rec.StageId, rec.MatchId);
+                    List<RankEntry> top = await Db.Redis.TopAsync(rec.StageId, 10);
+                    Log.Good($"[저장 큐] Redis ZADD {RedisRanking.RankKey(rec.StageId)} 판 #{rec.MatchId} → {rank}위 / {total}팀");
+                    NotifyRank(rec, saved: true, rank, total, top, "");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[저장 큐] Redis 랭킹 갱신 실패, MySQL 로 순위를 구합니다 : {ex.Message}");
+                }
+            }
+
+            // Redis 가 없으면 MySQL v_rankings 로 순위를 구합니다 (다음 서버 시작 때 Redis 를 다시 채움)
+            var (r2, t2) = await Db.MySql.RankOfAsync(rec.StageId, rec.TeamScore, rec.ClearTimeMs ?? 0, rec.Attempts, rec.MatchId);
+            NotifyRank(rec, saved: true, r2, t2, await Db.MySql.TopAsync(rec.StageId, 10), "Redis 없이 MySQL 로 계산한 순위");
         }
 
         /// <summary>저장이 끝난 뒤 이번 판 순위를 두 명에게 알려 줍니다 (CLEAR_RANK)</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -52,6 +53,9 @@ namespace MazeEscape
 
             DbSettings settings = DbSettings.Load();
             await Db.MySql.InitAsync(settings);
+            await Db.Redis.InitAsync(settings.Redis);
+            if (Db.MySql.Available && Db.Redis.Available)
+                await Db.Redis.RebuildAsync(StageCatalog.All.Select(s => s.Id), await Db.MySql.AllClearsAsync());
             SaveQueue.Start();
 
             Loop.Start();

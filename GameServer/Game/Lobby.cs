@@ -105,11 +105,29 @@ namespace MazeEscape
             return Task.CompletedTask;
         }
 
-        /// <summary>스테이지 상위 10팀. DB 를 기다리는 동안 이 연결의 다음 패킷 처리만 늦어지고 게임 루프는 멈추지 않습니다.</summary>
+        /// <summary>
+        /// 스테이지 상위 10팀. Redis Sorted Set 에서 먼저 읽고, Redis 가 없으면 MySQL v_rankings 로 읽습니다.
+        /// DB 를 기다리는 동안 이 연결의 다음 패킷 처리만 늦어지고 게임 루프는 멈추지 않습니다.
+        /// </summary>
         public static async Task HandleRankingAsync(ClientSession session, int stageId)
         {
             Stage? stage = StageCatalog.Find(stageId);
             var packet = new Ranking { StageId = stageId, StageName = stage?.Name ?? "?", Source = "none" };
+
+            if (Db.Redis.Available)
+            {
+                try
+                {
+                    packet.Entries = await Db.Redis.TopAsync(stageId, 10);
+                    packet.Source  = "redis";
+                    session.Send(packet);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[랭킹] Redis 조회 실패 : {ex.Message}");
+                }
+            }
 
             if (Db.MySql.Available)
             {
