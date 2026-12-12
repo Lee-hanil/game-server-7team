@@ -355,8 +355,9 @@ namespace MazeEscape
             }
             else f.Line("  순위 : 없음", ConsoleColor.Gray);
 
-            if (!r.Saved)        f.Line("  (DB 에 연결되지 않아 이번 기록은 저장되지 않았습니다)", ConsoleColor.Red);
-            if (r.Message != "") f.Line("  " + r.Message, ConsoleColor.DarkGray);
+            // 저장 실패 이유나 MySQL 로 대신 계산했다는 안내 (서버가 보낸 문구)
+            if (r.Message != "")  f.Line("  " + r.Message, r.Saved ? ConsoleColor.DarkGray : ConsoleColor.Red);
+            else if (!r.Saved)    f.Line("  이번 기록은 저장되지 않았습니다", ConsoleColor.Red);
 
             if (r.Top.Count > 0)
             {
