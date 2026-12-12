@@ -26,6 +26,12 @@ namespace MazeEscape
         public bool   UdpReady     => Volatile.Read(ref _udpReady) == 1;
         public string UdpError     { get; private set; } = "";
 
+        /// <summary>
+        /// 시연용 인공 지연(ms, 왕복). 같은 PC 에서는 지연이 거의 0 이라 예측·보간의 효과가 안 보이므로
+        /// UDP 를 보낼 때와 받을 때 각각 절반씩 늦춥니다. 인게임에서 L 키로 바꿉니다.
+        /// </summary>
+        public int LagMs { get; set; }
+
         private Socket? _tcp;
         private Socket? _udp;
         private IPEndPoint? _udpServer;
@@ -161,6 +167,13 @@ namespace MazeEscape
 
         public void SendUdp(string msg)
         {
+            int lag = LagMs;
+            if (lag > 0) { _ = Task.Delay(lag / 2).ContinueWith(_ => SendUdpNow(msg)); return; }
+            SendUdpNow(msg);
+        }
+
+        private void SendUdpNow(string msg)
+        {
             Socket? udp = _udp;
             if (udp == null || _udpServer == null) return;
 
@@ -187,6 +200,7 @@ namespace MazeEscape
                     string msg = Encoding.UTF8.GetString(buffer, 0, r.ReceivedBytes);
 
                     if (msg.StartsWith(UdpTag.HELLO_OK)) Volatile.Write(ref _udpReady, 1);
+                    else if (LagMs > 0) _ = Task.Delay(LagMs / 2).ContinueWith(_ => UdpInbox.Enqueue(msg));
                     else UdpInbox.Enqueue(msg);
                 }
                 catch (SocketException se) when (se.SocketErrorCode == SocketError.ConnectionReset)

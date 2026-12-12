@@ -16,8 +16,8 @@ namespace MazeEscape
         private static readonly Stopwatch _elapsed = new();
         private static Dictionary<string, int> _itemScores = new();
 
-        // ── 나 ──
-        private static int _meX, _meY;
+        // ── 나 (클라 예측) ──
+        private static readonly Predictor _me = new();
 
         // ── 상대 ──
         private static int    _partnerId;
@@ -36,6 +36,7 @@ namespace MazeEscape
         // ── 서버 위치 동기화 ──
         private static long _lastStateTick = -1;
         private static int  _serverAck;
+        private static long _lastCorrectionMs = -100000;
 
         // ── 점수·상태 (서버가 알려 준 값만 씀) ──
         private static int  _myScore, _partnerScore, _teamScore;
@@ -86,7 +87,7 @@ namespace MazeEscape
 
             foreach (PlayerPos p in d.Positions)
             {
-                if (p.PlayerId == _myId) { _meX = p.X; _meY = p.Y; }
+                if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);   // 확인 안 된 입력도 버립니다
                 else { _partnerX = p.X; _partnerY = p.Y; }
             }
 
@@ -130,7 +131,7 @@ namespace MazeEscape
 
             foreach (PlayerPos p in g.Players)
             {
-                if (p.PlayerId == _myId) { _meX = p.X; _meY = p.Y; }
+                if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);
                 else { _partnerId = p.PlayerId; _partnerNick = p.Nickname; _partnerX = p.X; _partnerY = p.Y; }
             }
 
@@ -175,6 +176,11 @@ namespace MazeEscape
                     SpeedHackTest();
                     break;
 
+                case ConsoleKey.L:
+                    _net.LagMs = _net.LagMs switch { 0 => 100, 100 => 200, _ => 0 };
+                    AddEvent($"[시연] 인공 지연 {_net.LagMs}ms (UDP 왕복)");
+                    break;
+
                 case ConsoleKey.Escape:
                 case ConsoleKey.Q:
                     _net.Send(new RoomLeave());
@@ -212,6 +218,9 @@ namespace MazeEscape
             _seq++;
             _lastSentDir = dir;
             _net.SendUdp($"{UdpTag.MOVE}|{_myId}|{_seq}|{dir}");
+
+            // 서버 답을 기다리지 않고 바로 움직여 봅니다 (클라 예측)
+            _me.ApplyLocal(_seq, dir);
         }
 
         /// <summary>
@@ -248,7 +257,11 @@ namespace MazeEscape
                 if (!int.TryParse(f[0], out int id) || !int.TryParse(f[1], out int x) ||
                     !int.TryParse(f[2], out int y)  || !int.TryParse(f[3], out int ack)) continue;
 
-                if (id == _myId) { _meX = x; _meY = y; _serverAck = ack; }
+                if (id == _myId)
+                {
+                    _serverAck = ack;
+                    if (_me.Reconcile(x, y, ack)) _lastCorrectionMs = (long)_elapsed.Elapsed.TotalMilliseconds;
+                }
                 else             { _partnerX = x; _partnerY = y; }
             }
         }
@@ -335,8 +348,11 @@ namespace MazeEscape
             foreach (string e in _events) f.Line("  " + e, ConsoleColor.Gray);
             for (int i = _events.Count; i < 4; i++) f.Line();
             f.Line();
-            f.Line($"  보낸 seq {_seq}  서버 처리 seq {_serverAck}  서버 틱 {_lastStateTick}", ConsoleColor.DarkGray);
-            f.Line("  W A S D 이동    H 스피드핵 시연(입력 10개 한 번에)    Q 나가기", ConsoleColor.DarkGray);
+            bool justCorrected = (long)_elapsed.Elapsed.TotalMilliseconds - _lastCorrectionMs < 700;
+            f.Line($"  [예측] 보낸 seq {_seq} · 서버 처리 seq {_serverAck} · 확인 대기 입력 {_me.PendingCount}개 · " +
+                   $"보정 {_me.Corrections}회{(justCorrected ? "  ← 서버 위치로 되돌림" : "")}",
+                   justCorrected ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
+            f.Line($"  W A S D 이동   H 스피드핵 시연   L 인공 지연({_net.LagMs}ms)   Q 나가기", ConsoleColor.DarkGray);
         }
 
         private static string FrozenText()
@@ -374,7 +390,10 @@ namespace MazeEscape
 
             // 상대 → 나 순서로 덮어써서 같은 칸이면 내가 보입니다
             if (_partnerY == y) Put(chars, colors, _partnerX * 2, "&&", ConsoleColor.Cyan);
-            if (_meY == y)      Put(chars, colors, _meX * 2,      "@@", ConsoleColor.Green);
+            // 예측 위치와 서버 위치가 다르면(보정 직전) 서버 위치를 흐리게 보여 줍니다
+            if ((_me.ServerX != _me.X || _me.ServerY != _me.Y) && _me.ServerY == y)
+                Put(chars, colors, _me.ServerX * 2, "()", ConsoleColor.DarkGreen);
+            if (_me.Y == y) Put(chars, colors, _me.X * 2, "@@", ConsoleColor.Green);
 
             int start = 0;
             for (int i = 1; i <= w; i++)
