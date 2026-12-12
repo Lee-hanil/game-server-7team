@@ -26,6 +26,7 @@ namespace MazeEscape
 
         private Socket? _listenSocket;
         private readonly Stopwatch _uptime = new();
+        private readonly CancellationTokenSource _shutdown = new();
 
         /// <summary>TCP 연결 전체 (닉네임 전 포함)</summary>
         private readonly ConcurrentDictionary<int, ClientSession> _connections = new();
@@ -45,8 +46,13 @@ namespace MazeEscape
         {
             _uptime.Start();
 
+            // DB 가 없어도 게임은 돌아가도록 기본 맵을 먼저 올려 두고, DB 에 접속되면 DB 내용으로 바꿉니다.
             StageCatalog.LoadBuiltIn();
             ItemCatalog.LoadBuiltIn();
+
+            DbSettings settings = DbSettings.Load();
+            await Db.MySql.InitAsync(settings);
+            SaveQueue.Start();
 
             Loop.Start();
             _ = Udp.StartAsync();
@@ -56,12 +62,24 @@ namespace MazeEscape
             _listenSocket.Listen(512);
 
             Log.Good($"[TCP] 포트 {StudentConfig.TcpPort} 에서 접속을 기다립니다");
+            Log.Info("Ctrl+C 로 끄면 남은 저장 작업을 마치고 종료합니다");
 
             _ = StatsLoopAsync();
 
-            while (true)
+            Console.CancelKeyPress += (_, e) =>
             {
-                Socket clientSocket = await _listenSocket.AcceptAsync();
+                e.Cancel = true;
+                _shutdown.Cancel();
+                try { _listenSocket.Close(); } catch { }
+            };
+
+            while (!_shutdown.IsCancellationRequested)
+            {
+                Socket clientSocket;
+                try { clientSocket = await _listenSocket.AcceptAsync(_shutdown.Token); }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException)     { break; }
+
                 clientSocket.NoDelay = true;
 
                 var session = new ClientSession(clientSocket);
@@ -70,6 +88,18 @@ namespace MazeEscape
 
                 _ = session.RunAsync();
             }
+
+            await ShutdownAsync();
+        }
+
+        /// <summary>Ctrl+C : 접속 중인 사람을 종료 처리하고 저장 큐를 비운 뒤 끝냅니다.</summary>
+        private async Task ShutdownAsync()
+        {
+            Log.Warn("[종료] 서버를 끕니다. 남은 저장 작업을 마칩니다...");
+            foreach (ClientSession s in _connections.Values) s.Disconnect();
+            await Task.Delay(200);   // 게임 루프가 이탈 처리를 큐에 넣을 시간
+            await SaveQueue.FlushAsync(TimeSpan.FromSeconds(5));
+            Log.Good($"[종료] 저장 완료 {SaveQueue.Saved}건, 실패 {SaveQueue.Failed}건, 남음 {SaveQueue.Pending}건");
         }
 
         // ═══════════════════════════════════════
@@ -91,6 +121,7 @@ namespace MazeEscape
             {
                 _players.TryRemove(session.PlayerId, out _);
                 NicknameRegistry.Release(session.Nickname, session);
+                SaveQueue.Enqueue(new PlayerLeftJob(session.PlayerId, DateTime.Now));
 
                 // 방·게임 상태는 게임 루프만 바꿉니다. 나간 처리를 루프에 맡깁니다.
                 Loop.Post(() => RoomManager.Leave(session, disconnected: true));
@@ -112,7 +143,8 @@ namespace MazeEscape
                     $"[통계 {StudentConfig.STUDENT_ID}] t={_uptime.Elapsed.TotalSeconds,5:F0}s | " +
                     $"접속 {_connections.Count,3} | 닉네임 {_players.Count,3} | 방 {RoomManager.RoomCount,3} | " +
                     $"틱 {Loop.TicksPerSecond,4:F1}/s | UDP 이동 {Udp.AppliedCount} 중복버림 {Udp.DroppedCount} " +
-                    $"속도제한 {Udp.SpeedLimitedCount} 사칭 {Udp.SpoofedCount}");
+                    $"속도제한 {Udp.SpeedLimitedCount} 사칭 {Udp.SpoofedCount} | " +
+                    $"저장 큐 대기 {SaveQueue.Pending} 완료 {SaveQueue.Saved} 실패 {SaveQueue.Failed}");
             }
         }
     }

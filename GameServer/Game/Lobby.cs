@@ -89,6 +89,9 @@ namespace MazeEscape
             session.Login(playerId, nickname, token);
             GameServer.Instance.RegisterPlayer(session);
 
+            // 접속 기록은 저장 큐에 넣기만 하고 기다리지 않습니다
+            SaveQueue.Enqueue(new PlayerJoinedJob(playerId, nickname, session.RemoteIp, DateTime.Now));
+
             // NICKNAME_OK 를 보낸 뒤부터 이 세션은 다른 알림을 받을 수 있습니다.
             session.Send(new NicknameOk
             {
@@ -102,16 +105,26 @@ namespace MazeEscape
             return Task.CompletedTask;
         }
 
-        public static Task HandleRankingAsync(ClientSession session, int stageId)
+        /// <summary>스테이지 상위 10팀. DB 를 기다리는 동안 이 연결의 다음 패킷 처리만 늦어지고 게임 루프는 멈추지 않습니다.</summary>
+        public static async Task HandleRankingAsync(ClientSession session, int stageId)
         {
             Stage? stage = StageCatalog.Find(stageId);
-            session.Send(new Ranking
+            var packet = new Ranking { StageId = stageId, StageName = stage?.Name ?? "?", Source = "none" };
+
+            if (Db.MySql.Available)
             {
-                StageId   = stageId,
-                StageName = stage?.Name ?? "?",
-                Source    = "none",
-            });
-            return Task.CompletedTask;
+                try
+                {
+                    packet.Entries = await Db.MySql.TopAsync(stageId, 10);
+                    packet.Source  = "mysql";
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"[랭킹] MySQL 조회 실패 : {ex.Message}");
+                }
+            }
+
+            session.Send(packet);
         }
     }
 }

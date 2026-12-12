@@ -1,0 +1,22 @@
+{
+  "_설명": "이 파일을 같은 폴더에 dbsettings.json 으로 복사하고 MySQL 비밀번호를 넣으세요. dbsettings.json 은 GitHub 에 올라가지 않습니다(.gitignore). 서버를 처음 켤 때 dbsettings.json 이 없으면 이 파일을 복사해서 만들고, 비밀번호가 틀리면 콘솔에서 물어봅니다.",
+  "MySql": {
+    "Host": "localhost",
+    "Port": 3306,
+    "Database": "maze_escape",
+    "User": "root",
+    "Password": ""
+  },
+  "Redis": {
+    "Host": "127.0.0.1",
+    "Port": 6379,
+    "Password": ""
+  },
+  "Mongo": {
+    "Host": "127.0.0.1",
+    "Port": 27017,
+    "Database": "maze_escape",
+    "User": "",
+    "Password": ""
+  }
+}

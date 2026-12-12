@@ -480,3 +480,7 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# ── 7team 미로 탈출 ──
+# 실제 DB 접속 정보 (비밀번호) 는 올리지 않습니다. dbsettings.example.json 만 올립니다.
+GameServer/dbsettings.json

@@ -93,7 +93,7 @@ namespace MazeEscape
             State     = RoomState.Playing;
             MatchId   = Ids.NextMatchId();
             Attempt   = 1;
-            StartedAt = DateTime.UtcNow;
+            StartedAt = DateTime.Now;
             StartedMs = nowMs;
 
             Players.Clear();
@@ -301,7 +301,33 @@ namespace MazeEscape
                 if (m != leaver) m.Send(new PartnerLeft { Nickname = leaver.Nickname });
 
             Log.Warn($"[게임] {Code} 판 #{MatchId} 중간 이탈 - {leaver.Tag} 가 나감 (시도 {Attempt}, {nowMs - StartedMs}ms)");
+
+            SaveQueue.Enqueue(new MatchEndedJob(BuildRecord("ABANDON", null)));
         }
+
+        /// <summary>판이 끝난 순간의 기록을 저장 큐로 넘길 객체로 복사합니다 (이후 방 상태와 무관하게 저장)</summary>
+        private MatchRecord BuildRecord(string status, long? clearTimeMs) => new()
+        {
+            MatchId     = MatchId,
+            StageId     = Stage.Id,
+            StageName   = Stage.Name,
+            RoomCode    = Code,
+            Status      = status,
+            Attempts    = Attempt,
+            StartedAt   = StartedAt,
+            EndedAt     = DateTime.Now,
+            ClearTimeMs = clearTimeMs,
+            TeamScore   = Players.Sum(p => p.Score),
+            Players     = Players.Select(p => new MatchPlayer
+            {
+                PlayerId = p.PlayerId,
+                Nickname = p.Nickname,
+                Coins    = p.Coins,
+                Score    = p.Score,
+                Deaths   = p.Deaths,
+                Session  = p.Session,
+            }).ToList(),
+        };
 
         // ═══════════════════════════════════════
         // 클리어
@@ -331,6 +357,9 @@ namespace MazeEscape
             });
 
             Log.Good($"[게임] {Code} 클리어! 판 #{MatchId} 팀 점수 {teamScore}, {clearTimeMs}ms, 시도 {Attempt}");
+
+            // DB 저장은 저장 큐에 맡기고 게임 루프는 바로 다음 틱으로 갑니다
+            SaveQueue.Enqueue(new MatchEndedJob(BuildRecord("CLEAR", clearTimeMs)));
         }
 
         /// <summary>STATE|tick|id,x,y,ack|id,x,y,ack 를 두 명에게 UDP 로 보냅니다.</summary>
