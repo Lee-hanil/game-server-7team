@@ -53,6 +53,12 @@ namespace MazeEscape
 
             DbSettings settings = DbSettings.Load();
             await Db.MySql.InitAsync(settings);
+            if (!Db.MySql.Available)
+            {
+                // MySQL 이 없으면 판 번호를 1 부터 다시 세게 되는데, 그러면 MongoDB 에 남은 예전 판 로그(_id = 판 번호)를
+                // 덮어씁니다. 현재 시각(ms)에서 시작해 실행마다 겹치지 않게 합니다.
+                Ids.Seed(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            }
             await Db.Redis.InitAsync(settings.Redis);
             await Db.Mongo.InitAsync(settings.Mongo);
             if (Db.MySql.Available && Db.Redis.Available)
