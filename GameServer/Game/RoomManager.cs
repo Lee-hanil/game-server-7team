@@ -126,6 +126,14 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         public static void Tick(long nowMs, long tick)
         {
+            foreach (Room room in _rooms.Values)
+                room.Tick(nowMs, tick);
+        }
+
+        /// <summary>UDP 로 받은 이동 입력을 그 사람의 방에 넣습니다 (게임 루프에서 실행).</summary>
+        public static void OnMove(ClientSession s, int seq, string dir)
+        {
+            s.Room?.EnqueueMove(s, seq, dir);
         }
 
         private static void Remove(Room room)

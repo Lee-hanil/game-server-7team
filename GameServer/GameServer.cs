@@ -110,7 +110,8 @@ namespace MazeEscape
                 Log.Info(
                     $"[통계 {StudentConfig.STUDENT_ID}] t={_uptime.Elapsed.TotalSeconds,5:F0}s | " +
                     $"접속 {_connections.Count,3} | 닉네임 {_players.Count,3} | 방 {RoomManager.RoomCount,3} | " +
-                    $"틱 {Loop.TicksPerSecond,4:F1}/s");
+                    $"틱 {Loop.TicksPerSecond,4:F1}/s | UDP 이동 {Udp.AppliedCount} 중복버림 {Udp.DroppedCount} " +
+                    $"속도제한 {Udp.SpeedLimitedCount} 사칭 {Udp.SpoofedCount}");
             }
         }
     }

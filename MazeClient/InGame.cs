@@ -27,6 +27,16 @@ namespace MazeEscape
         /// <summary>최근 사건 몇 줄 (코인, 사망 등)</summary>
         private static readonly List<string> _events = new();
 
+        // ── 이동 입력 ──
+        private static int  _seq;
+        private static long _lastMoveSentMs = -100000;
+        /// <summary>이번 프레임에 눌린 이동 방향 (여러 개 눌렸으면 마지막 것)</summary>
+        private static string? _wantDir;
+
+        // ── 서버 위치 동기화 ──
+        private static long _lastStateTick = -1;
+        private static int  _serverAck;
+
         static partial void HandleGameTcp(int type, JObject p)
         {
             switch (type)
@@ -52,6 +62,8 @@ namespace MazeEscape
                 else { _partnerId = p.PlayerId; _partnerNick = p.Nickname; _partnerX = p.X; _partnerY = p.Y; }
             }
 
+            _lastStateTick = -1;
+            _wantDir = null;
             _elapsed.Restart();
             AddEvent($"게임 시작! 상대 : {_partnerNick}");
             ChangeScene(Scene.InGame);
@@ -70,11 +82,88 @@ namespace MazeEscape
         {
             if (_scene != Scene.InGame) return;
 
-            if (key.Key is ConsoleKey.Escape or ConsoleKey.Q)
+            switch (key.Key)
             {
-                _net.Send(new RoomLeave());
-                ChangeScene(Scene.Lobby);
-                ShowNotice("게임에서 나왔습니다");
+                case ConsoleKey.W: case ConsoleKey.UpArrow:    _wantDir = "W"; break;
+                case ConsoleKey.S: case ConsoleKey.DownArrow:  _wantDir = "S"; break;
+                case ConsoleKey.A: case ConsoleKey.LeftArrow:  _wantDir = "A"; break;
+                case ConsoleKey.D: case ConsoleKey.RightArrow: _wantDir = "D"; break;
+
+                case ConsoleKey.H:
+                    SpeedHackTest();
+                    break;
+
+                case ConsoleKey.Escape:
+                case ConsoleKey.Q:
+                    _net.Send(new RoomLeave());
+                    ChangeScene(Scene.Lobby);
+                    ShowNotice("게임에서 나왔습니다");
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 키를 다 읽은 뒤 한 번 부릅니다.
+        /// 키를 꾹 누르면 OS 키 반복으로 초당 30번씩 들어오는데,
+        /// 정상 클라이언트는 120ms 에 한 칸만 보냅니다 (서버 제한 100ms 보다 조금 느리게).
+        /// </summary>
+        static partial void GameKeysDone()
+        {
+            if (_scene != Scene.InGame || _wantDir == null) return;
+
+            long now = (long)_elapsed.Elapsed.TotalMilliseconds;
+            if (now - _lastMoveSentMs >= MazeRules.CLIENT_MOVE_INTERVAL_MS)
+            {
+                SendMove(_wantDir);
+                _lastMoveSentMs = now;
+            }
+            _wantDir = null;
+        }
+
+        private static void SendMove(string dir)
+        {
+            if (!_net.UdpReady) return;
+            _seq++;
+            _lastSentDir = dir;
+            _net.SendUdp($"{UdpTag.MOVE}|{_myId}|{_seq}|{dir}");
+        }
+
+        /// <summary>
+        /// [치팅 방어 시연] 조작된 클라이언트처럼 이동 입력 10개를 한 번에 보냅니다.
+        /// 서버는 초당 10칸(버스트 2칸)까지만 움직여 주고 나머지는 거부합니다.
+        /// </summary>
+        private static void SpeedHackTest()
+        {
+            string dir = _lastSentDir ?? "D";
+            for (int i = 0; i < 10; i++) SendMove(dir);
+            AddEvent($"[핵 시연] '{dir}' 이동 10개를 한 번에 보냄 → 서버가 속도 제한");
+        }
+
+        private static string? _lastSentDir;
+
+        // ═══════════════════════════════════════
+        // UDP STATE|tick|id,x,y,ack|id,x,y,ack
+        // ═══════════════════════════════════════
+        static partial void HandleUdpGame(string msg)
+        {
+            if (_scene != Scene.InGame || !msg.StartsWith(UdpTag.STATE)) return;
+
+            string[] parts = msg.Split('|');
+            if (parts.Length < 2 || !long.TryParse(parts[1], out long tick)) return;
+
+            // UDP 는 순서가 바뀔 수 있습니다. 이미 받은 틱보다 오래된 STATE 는 버립니다.
+            if (tick <= _lastStateTick) return;
+            _lastStateTick = tick;
+
+            for (int i = 2; i < parts.Length; i++)
+            {
+                string[] f = parts[i].Split(',');
+                if (f.Length < 4) continue;
+                if (!int.TryParse(f[0], out int id) || !int.TryParse(f[1], out int x) ||
+                    !int.TryParse(f[2], out int y)  || !int.TryParse(f[3], out int ack)) continue;
+
+                if (id == _myId) { _meX = x; _meY = y; _serverAck = ack; }
+                else             { _partnerX = x; _partnerY = y; }
             }
         }
 
@@ -115,7 +204,8 @@ namespace MazeEscape
             foreach (string e in _events) f.Line("  " + e, ConsoleColor.Gray);
             for (int i = _events.Count; i < 4; i++) f.Line();
             f.Line();
-            f.Line("  W A S D 이동    Q 나가기", ConsoleColor.DarkGray);
+            f.Line($"  보낸 seq {_seq}  서버 처리 seq {_serverAck}  서버 틱 {_lastStateTick}", ConsoleColor.DarkGray);
+            f.Line("  W A S D 이동    H 스피드핵 시연(입력 10개 한 번에)    Q 나가기", ConsoleColor.DarkGray);
         }
 
         /// <summary>맵 한 줄을 한 칸 = 글자 2개로 그립니다. 같은 색은 한 조각으로 묶습니다.</summary>
