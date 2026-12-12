@@ -46,6 +46,7 @@ namespace MazeEscape
             _uptime.Start();
 
             StageCatalog.LoadBuiltIn();
+            ItemCatalog.LoadBuiltIn();
 
             Loop.Start();
             _ = Udp.StartAsync();

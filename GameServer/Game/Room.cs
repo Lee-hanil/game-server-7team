@@ -30,6 +30,17 @@ namespace MazeEscape
         public int    Violations  { get; set; }
         public long   LastWarnMs  { get; set; }
 
+        // ── 이번 시도 기록 (사망하면 0 으로) ──
+        public int  Score   { get; set; }
+        public int  Coins   { get; set; }
+        public bool Arrived { get; set; }
+
+        /// <summary>이번 틱에 장애물에 닿았는지</summary>
+        public bool Dead    { get; set; }
+
+        /// <summary>판 전체 사망 횟수 (재시작해도 유지)</summary>
+        public int  Deaths  { get; set; }
+
         public PlayerState(ClientSession session)
         {
             Session = session;
@@ -59,6 +70,9 @@ namespace MazeEscape
         public long     StartedMs { get; private set; }
         public MazeGrid Grid      { get; private set; } = null!;
         public List<PlayerState> Players { get; } = new();
+
+        /// <summary>사망 후 이 시각까지는 이동 입력을 받지 않습니다 (누가 죽었는지 보여주는 시간)</summary>
+        public long FrozenUntilMs { get; private set; }
 
         /// <summary>이번 틱에 처리할 이동 입력 (도착한 순서 그대로)</summary>
         private readonly List<(PlayerState Player, int Seq, string Dir)> _inputs = new();
@@ -100,6 +114,7 @@ namespace MazeEscape
                 Attempt        = Attempt,
                 TickMs         = MazeRules.TICK_MS,
                 MoveIntervalMs = MazeRules.MOVE_INTERVAL_MS,
+                ItemScores     = ItemCatalog.Scores(),
             };
             Broadcast(start);
 
@@ -130,7 +145,13 @@ namespace MazeEscape
                 ProcessMove(p, seq, dir, nowMs);
             _inputs.Clear();
 
-            SendState(tick);
+            // 사망이 도착보다 우선입니다. 같은 틱에 한 명은 죽고 한 명은 종점에 닿아도 재시작합니다.
+            if (Players.Any(p => p.Dead))
+                Restart(nowMs);
+            else if (Players.All(p => p.Arrived))
+                Clear(nowMs);
+
+            if (State == RoomState.Playing) SendState(tick);
         }
 
         private void ProcessMove(PlayerState p, int seq, string dir, long nowMs)
@@ -144,6 +165,9 @@ namespace MazeEscape
                 return;
             }
             p.LastSeq = seq;
+
+            // 재시작 대기 중, 종점에서 기다리는 중, 이번 틱에 이미 죽었으면 움직이지 않습니다
+            if (nowMs < FrozenUntilMs || p.Arrived || p.Dead) return;
 
             // ── 이동 속도 제한 ──
             p.Tokens = Math.Min(MazeRules.MOVE_BURST,
@@ -170,6 +194,130 @@ namespace MazeEscape
             p.X = nx;
             p.Y = ny;
             udp.CountApplied();
+
+            ResolveTile(p, nowMs);
+        }
+
+        /// <summary>들어간 칸의 효과: 장애물(사망) → 코인(획득) → 종점(도착)</summary>
+        private void ResolveTile(PlayerState p, long nowMs)
+        {
+            char tile = Grid[p.X, p.Y];
+
+            if (tile == Tile.Obstacle)
+            {
+                p.Dead = true;
+                return;
+            }
+
+            ItemType? item = ItemCatalog.FindByTile(tile);
+            if (item != null)
+            {
+                // 먹은 코인은 맵에서 지웁니다. 같은 틱에 상대가 뒤이어 들어와도 이미 빈칸입니다.
+                Grid[p.X, p.Y] = Tile.Empty;
+                p.Score += item.Score;
+                p.Coins++;
+
+                Broadcast(new CoinPicked
+                {
+                    PlayerId    = p.PlayerId,
+                    X           = p.X,
+                    Y           = p.Y,
+                    Tile        = tile,
+                    ItemScore   = item.Score,
+                    PlayerScore = p.Score,
+                    TeamScore   = Players.Sum(x => x.Score),
+                });
+                return;
+            }
+
+            if (tile == Tile.Goal)
+            {
+                p.Arrived = true;
+                Broadcast(new PlayerArrived { PlayerId = p.PlayerId });
+                Log.Info($"[게임] {Code} {p.Session.Tag} 종점 도착, 상대를 기다립니다");
+            }
+        }
+
+        // ═══════════════════════════════════════
+        // 사망 → 두 명 모두 재시작
+        // ═══════════════════════════════════════
+        private void Restart(long nowMs)
+        {
+            var dead = Players.Where(p => p.Dead).ToList();
+            var deathPositions = dead.Select(p => new PlayerPos { PlayerId = p.PlayerId, Nickname = p.Nickname, X = p.X, Y = p.Y }).ToList();
+
+            // 1. 죽은 사람 사망 횟수 +1 (동시에 죽으면 둘 다)
+            foreach (PlayerState p in dead) p.Deaths++;
+
+            // 2. 시도 횟수 +1 (동시에 죽어도 한 번만)
+            Attempt++;
+
+            // 3. 이번 시도 코인을 두 명 모두 0 으로, 맵의 코인 전부 다시 배치
+            Grid = Stage.CreateGrid();
+            foreach (PlayerState p in Players)
+            {
+                p.Score   = 0;
+                p.Coins   = 0;
+                p.Arrived = false;
+                p.Dead    = false;
+                p.Tokens  = MazeRules.MOVE_BURST;
+            }
+
+            // 4. 서로 다른 출발점에 다시 랜덤 배치
+            PlaceAtRandomSpawns();
+            FrozenUntilMs = nowMs + MazeRules.RESPAWN_FREEZE_MS;
+
+            // 5. 사망 알림과 새 출발 위치
+            Broadcast(new PlayerDied
+            {
+                DeadPlayerIds  = dead.Select(p => p.PlayerId).ToList(),
+                DeathPositions = deathPositions,
+                Attempt        = Attempt,
+                Positions      = Positions(),
+                Coins          = CoinPositions(),
+                FreezeMs       = MazeRules.RESPAWN_FREEZE_MS,
+            });
+
+            Log.Info($"[게임] {Code} 사망 : {string.Join(", ", deathPositions.Select(d => $"{d.Nickname}({d.X},{d.Y})"))} → 시도 {Attempt}");
+        }
+
+        private List<CoinPos> CoinPositions()
+        {
+            var list = new List<CoinPos>();
+            for (int y = 0; y < Grid.Height; y++)
+                for (int x = 0; x < Grid.Width; x++)
+                    if (Tile.IsItem(Grid[x, y])) list.Add(new CoinPos { X = x, Y = y, Tile = Grid[x, y] });
+            return list;
+        }
+
+        // ═══════════════════════════════════════
+        // 클리어
+        // ═══════════════════════════════════════
+        private void Clear(long nowMs)
+        {
+            State = RoomState.Ended;
+            long clearTimeMs = nowMs - StartedMs;   // 재시작해도 리셋하지 않고 판 시작부터 잽니다
+            int teamScore = Players.Sum(p => p.Score);
+
+            Broadcast(new StageClear
+            {
+                MatchId     = MatchId,
+                StageId     = Stage.Id,
+                StageName   = Stage.Name,
+                TeamScore   = teamScore,
+                ClearTimeMs = clearTimeMs,
+                Attempts    = Attempt,
+                Players     = Players.Select(p => new PlayerResult
+                {
+                    PlayerId = p.PlayerId,
+                    Nickname = p.Nickname,
+                    Coins    = p.Coins,
+                    Score    = p.Score,
+                    Deaths   = p.Deaths,
+                }).ToList(),
+            });
+
+            Log.Good($"[게임] {Code} 클리어! 판 #{MatchId} 팀 점수 {teamScore}, {clearTimeMs}ms, 시도 {Attempt}");
         }
 
         /// <summary>STATE|tick|id,x,y,ack|id,x,y,ack 를 두 명에게 UDP 로 보냅니다.</summary>

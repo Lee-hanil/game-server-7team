@@ -37,14 +37,86 @@ namespace MazeEscape
         private static long _lastStateTick = -1;
         private static int  _serverAck;
 
+        // ── 점수·상태 (서버가 알려 준 값만 씀) ──
+        private static int  _myScore, _partnerScore, _teamScore;
+        private static bool _meArrived, _partnerArrived;
+        /// <summary>재시작 대기가 끝나는 시각 (경과 시간 기준 ms)</summary>
+        private static long _frozenUntilMs;
+        /// <summary>죽은 자리 표시 (잠깐 보여 줌)</summary>
+        private static List<PlayerPos> _deathMarks = new();
+        private static string _deathText = "";
+
+        // ── 결과 ──
+        private static StageClear? _clear;
+        private static string _leftNick = "";
+
         static partial void HandleGameTcp(int type, JObject p)
         {
             switch (type)
             {
-                case PacketType.GAME_START:
-                    OnGameStart(p.ToObject<GameStart>()!);
-                    break;
+                case PacketType.GAME_START:     OnGameStart(p.ToObject<GameStart>()!);         break;
+                case PacketType.COIN_PICKED:    OnCoinPicked(p.ToObject<CoinPicked>()!);       break;
+                case PacketType.PLAYER_DIED:    OnPlayerDied(p.ToObject<PlayerDied>()!);       break;
+                case PacketType.PLAYER_ARRIVED: OnPlayerArrived(p.ToObject<PlayerArrived>()!); break;
+                case PacketType.STAGE_CLEAR:    OnStageClear(p.ToObject<StageClear>()!);       break;
+                case PacketType.PARTNER_LEFT:   OnPartnerLeft(p.ToObject<PartnerLeft>()!);     break;
             }
+        }
+
+        private static string NameOf(int playerId) => playerId == _myId ? "나" : _partnerNick;
+
+        private static void OnCoinPicked(CoinPicked c)
+        {
+            if (_scene != Scene.InGame) return;
+            _grid[c.X, c.Y] = Tile.Empty;
+            if (c.PlayerId == _myId) _myScore = c.PlayerScore; else _partnerScore = c.PlayerScore;
+            _teamScore = c.TeamScore;
+            AddEvent($"{NameOf(c.PlayerId)} {(c.Tile == Tile.Gem ? "보석" : "코인")} +{c.ItemScore}  (팀 {c.TeamScore}점)");
+        }
+
+        private static void OnPlayerDied(PlayerDied d)
+        {
+            if (_scene != Scene.InGame) return;
+
+            // 코인 다시 배치: 아이템 칸을 모두 지우고 서버가 보낸 목록대로 다시 놓습니다
+            for (int y = 0; y < _grid.Height; y++)
+                for (int x = 0; x < _grid.Width; x++)
+                    if (Tile.IsItem(_grid[x, y])) _grid[x, y] = Tile.Empty;
+            foreach (CoinPos c in d.Coins) _grid[c.X, c.Y] = c.Tile;
+
+            foreach (PlayerPos p in d.Positions)
+            {
+                if (p.PlayerId == _myId) { _meX = p.X; _meY = p.Y; }
+                else { _partnerX = p.X; _partnerY = p.Y; }
+            }
+
+            _attempt = d.Attempt;
+            _myScore = _partnerScore = _teamScore = 0;
+            _meArrived = _partnerArrived = false;
+            _frozenUntilMs = (long)_elapsed.Elapsed.TotalMilliseconds + d.FreezeMs;
+            _deathMarks = d.DeathPositions;
+            _deathText = string.Join(", ", d.DeadPlayerIds.Select(NameOf)) + " 사망!";
+            AddEvent($"{_deathText}  둘 다 새 출발점에서 다시 시작 (시도 {d.Attempt})");
+        }
+
+        private static void OnPlayerArrived(PlayerArrived a)
+        {
+            if (_scene != Scene.InGame) return;
+            if (a.PlayerId == _myId) _meArrived = true; else _partnerArrived = true;
+            AddEvent(a.PlayerId == _myId ? "종점 도착! 상대를 기다립니다" : $"{_partnerNick} 종점 도착, 기다리는 중");
+        }
+
+        private static void OnStageClear(StageClear c)
+        {
+            _clear = c;
+            ChangeScene(Scene.Result);
+        }
+
+        private static void OnPartnerLeft(PartnerLeft p)
+        {
+            if (_scene != Scene.InGame) return;
+            _leftNick = p.Nickname;
+            ChangeScene(Scene.PartnerLeft);
         }
 
         private static void OnGameStart(GameStart g)
@@ -64,6 +136,11 @@ namespace MazeEscape
 
             _lastStateTick = -1;
             _wantDir = null;
+            _myScore = _partnerScore = _teamScore = 0;
+            _meArrived = _partnerArrived = false;
+            _frozenUntilMs = 0;
+            _deathMarks = new();
+            _clear = null;
             _elapsed.Restart();
             AddEvent($"게임 시작! 상대 : {_partnerNick}");
             ChangeScene(Scene.InGame);
@@ -80,6 +157,11 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         static partial void GameKey(ConsoleKeyInfo key)
         {
+            if (_scene is Scene.Result or Scene.PartnerLeft)
+            {
+                if (key.Key is ConsoleKey.Enter or ConsoleKey.Escape) ChangeScene(Scene.Lobby);
+                return;
+            }
             if (_scene != Scene.InGame) return;
 
             switch (key.Key)
@@ -112,6 +194,10 @@ namespace MazeEscape
             if (_scene != Scene.InGame || _wantDir == null) return;
 
             long now = (long)_elapsed.Elapsed.TotalMilliseconds;
+
+            // 재시작 대기 중이거나 종점에서 기다리는 중이면 보내지 않습니다 (보내도 서버가 무시)
+            if (now < _frozenUntilMs || _meArrived) { _wantDir = null; return; }
+
             if (now - _lastMoveSentMs >= MazeRules.CLIENT_MOVE_INTERVAL_MS)
             {
                 SendMove(_wantDir);
@@ -172,7 +258,52 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         static partial void RenderGameScene(Frame f)
         {
-            if (_scene == Scene.InGame) RenderInGame(f);
+            switch (_scene)
+            {
+                case Scene.InGame:      RenderInGame(f);      break;
+                case Scene.Result:      RenderResult(f);      break;
+                case Scene.PartnerLeft: RenderPartnerLeft(f); break;
+            }
+        }
+
+        private static void RenderResult(Frame f)
+        {
+            StageClear? c = _clear;
+            if (c == null) return;
+
+            f.Line($"  [ 스테이지 클리어! - {c.StageName} ]", ConsoleColor.Green);
+            f.Line();
+            f.Line($"  팀 점수     {c.TeamScore} 점", ConsoleColor.Yellow);
+            f.Line($"  클리어 시간 {FormatTime(c.ClearTimeMs)}");
+            f.Line($"  시도 횟수   {c.Attempts} 번");
+            f.Line();
+            f.Line("  닉네임          코인   점수   사망", ConsoleColor.DarkGray);
+            foreach (PlayerResult p in c.Players)
+                f.Line($"  {Screen.Pad(p.Nickname, 14)}  {p.Coins,4}   {p.Score,4}   {p.Deaths,4}",
+                       p.PlayerId == _myId ? ConsoleColor.Green : ConsoleColor.Cyan);
+            f.Line();
+            RenderResultRank(f, c);
+            f.Line();
+            f.Line("  엔터  로비로", ConsoleColor.DarkGray);
+        }
+
+        static partial void RenderResultRankImpl(Frame f, StageClear c, ref bool done);
+
+        private static void RenderResultRank(Frame f, StageClear c)
+        {
+            bool done = false;
+            RenderResultRankImpl(f, c, ref done);
+            if (!done) f.Line(c.Rank > 0 ? $"  이번 판 순위 : {c.Rank} 위" : "  순위 : (랭킹 저장 전)", ConsoleColor.Gray);
+        }
+
+        private static void RenderPartnerLeft(Frame f)
+        {
+            f.Line("  [ 상대 이탈 ]", ConsoleColor.Yellow);
+            f.Line();
+            f.Line($"  {_leftNick} 님이 게임에서 나갔습니다.");
+            f.Line("  이번 판은 중간 이탈로 끝났고 랭킹에는 들어가지 않습니다.");
+            f.Line();
+            f.Line("  엔터  로비로", ConsoleColor.DarkGray);
         }
 
         private static void RenderInGame(Frame f)
@@ -183,10 +314,10 @@ namespace MazeEscape
                 ($"판 번호   #{_matchId}",                    ConsoleColor.DarkGray),
                 ($"시도      {_attempt} 번째",                ConsoleColor.Gray),
                 ($"경과      {FormatTime((long)_elapsed.Elapsed.TotalMilliseconds)}", ConsoleColor.Gray),
-                ("", ConsoleColor.Gray),
-                ($"@@ 나   {_myNick}",                        ConsoleColor.Green),
-                ($"&& 상대 {_partnerNick}",                   ConsoleColor.Cyan),
-                ("", ConsoleColor.Gray),
+                ($"팀 점수   {_teamScore}",                   ConsoleColor.Yellow),
+                ($"@@ 나   {_myNick}  {_myScore}점{(_meArrived ? "  [도착, 대기 중]" : "")}",           ConsoleColor.Green),
+                ($"&& 상대 {_partnerNick}  {_partnerScore}점{(_partnerArrived ? "  [도착, 대기 중]" : "")}", ConsoleColor.Cyan),
+                (FrozenText(), ConsoleColor.Red),
                 ("## 벽   XX 장애물(닿으면 둘 다 재시작)",     ConsoleColor.DarkGray),
                 ("$  코인 <> 보석    [] 종점",                ConsoleColor.DarkGray),
             };
@@ -206,6 +337,12 @@ namespace MazeEscape
             f.Line();
             f.Line($"  보낸 seq {_seq}  서버 처리 seq {_serverAck}  서버 틱 {_lastStateTick}", ConsoleColor.DarkGray);
             f.Line("  W A S D 이동    H 스피드핵 시연(입력 10개 한 번에)    Q 나가기", ConsoleColor.DarkGray);
+        }
+
+        private static string FrozenText()
+        {
+            long left = _frozenUntilMs - (long)_elapsed.Elapsed.TotalMilliseconds;
+            return left > 0 ? $"{_deathText} {left / 1000.0:F1}초 뒤 재시작" : "";
         }
 
         /// <summary>맵 한 줄을 한 칸 = 글자 2개로 그립니다. 같은 색은 한 조각으로 묶습니다.</summary>
@@ -229,6 +366,11 @@ namespace MazeEscape
                 chars[x * 2] = glyph[0]; chars[x * 2 + 1] = glyph[1];
                 colors[x * 2] = colors[x * 2 + 1] = color;
             }
+
+            // 재시작 대기 중에는 죽은 자리에 ** 표시
+            if (_frozenUntilMs > (long)_elapsed.Elapsed.TotalMilliseconds)
+                foreach (PlayerPos d in _deathMarks)
+                    if (d.Y == y) Put(chars, colors, d.X * 2, "**", ConsoleColor.Red);
 
             // 상대 → 나 순서로 덮어써서 같은 칸이면 내가 보입니다
             if (_partnerY == y) Put(chars, colors, _partnerX * 2, "&&", ConsoleColor.Cyan);

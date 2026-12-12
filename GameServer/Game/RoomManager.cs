@@ -126,8 +126,21 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         public static void Tick(long nowMs, long tick)
         {
+            List<Room>? ended = null;
+
             foreach (Room room in _rooms.Values)
+            {
                 room.Tick(nowMs, tick);
+                if (room.State == RoomState.Ended) (ended ??= new()).Add(room);
+            }
+
+            // 클리어로 끝난 방은 지우고 두 명을 로비로 돌려보냅니다
+            if (ended != null)
+                foreach (Room room in ended)
+                {
+                    foreach (ClientSession m in room.Members) m.Room = null;
+                    Remove(room);
+                }
         }
 
         /// <summary>UDP 로 받은 이동 입력을 그 사람의 방에 넣습니다 (게임 루프에서 실행).</summary>
