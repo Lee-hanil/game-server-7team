@@ -155,6 +155,19 @@ namespace MazeEscape
             }
 
             await conn.ChangeDatabaseAsync(_cfg.Database);
+
+            // 예전 버전 스키마(캐릭터 2개 방식)면 테이블을 새로 만듭니다. 이전 기록은 지워집니다.
+            long newColumns = Convert.ToInt64(await ScalarAsync(conn,
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() " +
+                "AND ((TABLE_NAME = 'stages' AND COLUMN_NAME = 'step_ms') OR (TABLE_NAME = 'match_results' AND COLUMN_NAME = 'turns_count'))"));
+            if (newColumns < 2)
+            {
+                Log.Warn($"[MySQL] '{_cfg.Database}' 가 예전 버전 스키마라서 sql/schema.sql, sql/seed.sql 로 다시 만듭니다 (이전 기록 삭제)");
+                await RunScriptAsync(conn, "schema.sql");
+                await RunScriptAsync(conn, "seed.sql");
+                return;
+            }
+
             long stages = Convert.ToInt64(await ScalarAsync(conn, "SELECT COUNT(*) FROM stages"));
             if (stages == 0)
             {
@@ -177,15 +190,15 @@ namespace MazeEscape
         private static async Task LoadStagesAsync(MySqlConnection conn)
         {
             var stages = new List<Stage>();
-            await using var cmd = new MySqlCommand("SELECT id, name, map_data FROM stages ORDER BY id", conn);
+            await using var cmd = new MySqlCommand("SELECT id, name, step_ms, map_data FROM stages ORDER BY id", conn);
             await using var r = await cmd.ExecuteReaderAsync();
             while (await r.ReadAsync())
             {
                 int id = r.GetInt32(0);
                 try
                 {
-                    var rows = JArray.Parse(r.GetString(2)).ToObject<List<string>>()!;
-                    stages.Add(new Stage(id, r.GetString(1), rows));
+                    var rows = JArray.Parse(r.GetString(3)).ToObject<List<string>>()!;
+                    stages.Add(new Stage(id, r.GetString(1), r.GetInt32(2), rows));
                 }
                 catch (Exception ex)
                 {
@@ -274,12 +287,14 @@ namespace MazeEscape
                 foreach (MatchPlayer p in m.Players)
                 {
                     await using var cmd = new MySqlCommand(
-                        "INSERT INTO match_results (match_id, player_id, coins_collected, deaths_count, score) " +
-                        "VALUES (@match, @player, @coins, @deaths, @score)", conn, tx);
+                        "INSERT INTO match_results (match_id, player_id, control_keys, coins_collected, deaths_count, turns_count, score) " +
+                        "VALUES (@match, @player, @keys, @coins, @deaths, @turns, @score)", conn, tx);
                     cmd.Parameters.AddWithValue("@match",  m.MatchId);
                     cmd.Parameters.AddWithValue("@player", p.PlayerId);
+                    cmd.Parameters.AddWithValue("@keys",   p.Keys);
                     cmd.Parameters.AddWithValue("@coins",  p.Coins);
                     cmd.Parameters.AddWithValue("@deaths", p.Deaths);
+                    cmd.Parameters.AddWithValue("@turns",  p.Turns);
                     cmd.Parameters.AddWithValue("@score",  p.Score);
                     await cmd.ExecuteNonQueryAsync();
                 }

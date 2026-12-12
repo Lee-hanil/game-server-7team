@@ -21,9 +21,15 @@ namespace MazeEscape
     /// ═══════════════════════════════════════════════
     ///  이동 규칙 — 서버 판정과 클라이언트 예측이 같은 코드를 씁니다
     ///
-    ///  서버는 이 규칙으로 "진짜" 위치를 정하고,
-    ///  클라이언트는 서버 답을 기다리지 않고 같은 규칙으로 미리 움직여 봅니다 (클라 예측).
-    ///  규칙이 같으니 평소에는 예측이 맞고, 틀리면 서버 위치로 되돌립니다.
+    ///  두 사람이 캐릭터 "하나"를 같이 움직입니다.
+    ///   - 방장은 W·S(세로), 들어온 사람은 A·D(가로) 키만 가집니다.
+    ///   - 처음 방향을 누르면 출발하고, 그 뒤로는 멈출 수 없습니다.
+    ///     스테이지마다 정해진 간격(StepMs)으로 한 칸씩 나아가고, 키는 방향만 바꿉니다.
+    ///   - 벽이나 장애물에 부딪히면 둘 다 출발점에서 다시 시작합니다.
+    ///   - 종점에 닿으면 클리어.
+    ///
+    ///  이동 속도는 서버가 정한 간격으로만 나아가므로 클라이언트가 빨리 갈 방법이 없고,
+    ///  방향 입력 자체도 토큰 버킷으로 개수를 제한합니다 (입력 연타·조작 클라이언트 차단).
     /// ═══════════════════════════════════════════════
     /// </summary>
     public static class MazeRules
@@ -31,17 +37,30 @@ namespace MazeEscape
         /// <summary>서버 틱 간격 (초당 30번)</summary>
         public const int TICK_MS = 33;
 
-        /// <summary>서버가 허용하는 한 칸 이동 최소 간격. 초당 10칸이 최대 속도입니다.</summary>
-        public const int MOVE_INTERVAL_MS = 100;
+        /// <summary>스테이지에 값이 없을 때 쓰는 한 칸 이동 간격</summary>
+        public const int DEFAULT_STEP_MS = 200;
+        /// <summary>이것보다 빠른 스테이지는 만들 수 없습니다 (틱 3개)</summary>
+        public const int MIN_STEP_MS = 100;
 
-        /// <summary>네트워크 지연으로 입력이 몰려 와도 봐주는 개수 (토큰 버킷 크기)</summary>
-        public const int MOVE_BURST = 2;
-
-        /// <summary>정상 클라이언트가 스스로 지키는 간격. 서버 제한보다 조금 느리게 보내서 걸리지 않게 합니다.</summary>
-        public const int CLIENT_MOVE_INTERVAL_MS = 120;
+        /// <summary>방향 입력 토큰이 하나 차는 간격. 초당 10번까지 방향을 바꿀 수 있습니다.</summary>
+        public const int INPUT_INTERVAL_MS = 100;
+        /// <summary>입력이 몰려 와도 봐주는 개수 (토큰 버킷 크기)</summary>
+        public const int INPUT_BURST = 3;
 
         /// <summary>사망 후 재시작까지 입력을 받지 않는 시간</summary>
         public const int RESPAWN_FREEZE_MS = 1000;
+
+        /// <summary>아직 출발 전이라 방향이 없음</summary>
+        public const string NO_DIR = "-";
+
+        /// <summary>자리 순서(0 = 방장, 1 = 들어온 사람)마다 맡는 키</summary>
+        public static string KeysFor(int slot) => slot == 0 ? "WS" : "AD";
+
+        public static string KeysName(string keys) => keys == "WS" ? "W·S (위·아래)" : "A·D (왼쪽·오른쪽)";
+
+        /// <summary>한 칸 이동 간격을 틱 수로 (서버와 클라가 같은 값을 쓰도록)</summary>
+        public static int StepTicks(int stepMs) =>
+            Math.Max(MIN_STEP_MS / TICK_MS, (int)Math.Round(Math.Max(stepMs, MIN_STEP_MS) / (double)TICK_MS));
 
         public static bool TryParseDir(string s, out int dx, out int dy)
         {
@@ -56,10 +75,14 @@ namespace MazeEscape
             }
         }
 
+        public static string DirName(string dir) => dir switch
+        {
+            "W" => "위", "S" => "아래", "A" => "왼쪽", "D" => "오른쪽", _ => "정지",
+        };
+
         /// <summary>
-        /// 한 칸 이동을 시도합니다. 벽이나 맵 밖이면 false (제자리).
-        /// 들어간 칸의 효과(장애물·코인·종점)는 호출한 쪽이 이 순서로 판정합니다:
-        ///   벽 확인 → 장애물(사망) → 코인(획득) → 종점(도착)
+        /// 한 칸 나아가기를 시도합니다. 벽이나 맵 밖이면 false — 이 게임에서는 "부딪혀서 사망" 입니다.
+        /// 들어간 칸의 효과는 호출한 쪽이 이 순서로 판정합니다: 장애물(사망) → 코인(획득) → 종점(클리어)
         /// </summary>
         public static bool TryStep(MazeGrid grid, int x, int y, string dir, out int nx, out int ny)
         {
@@ -67,11 +90,9 @@ namespace MazeEscape
             if (!TryParseDir(dir, out int dx, out int dy)) return false;
 
             int tx = x + dx, ty = y + dy;
+            nx = tx; ny = ty;   // 실패해도 부딪힌 칸을 알려 줍니다
             if (!grid.InBounds(tx, ty)) return false;
-            if (grid[tx, ty] == Tile.Wall) return false;
-
-            nx = tx; ny = ty;
-            return true;
+            return grid[tx, ty] != Tile.Wall;
         }
     }
 

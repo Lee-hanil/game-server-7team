@@ -153,8 +153,8 @@ namespace MazeEscape
                 Log.Info(
                     $"[통계 {StudentConfig.STUDENT_ID}] t={_uptime.Elapsed.TotalSeconds,5:F0}s | " +
                     $"접속 {_connections.Count,3} | 닉네임 {_players.Count,3} | 방 {RoomManager.RoomCount,3} | " +
-                    $"틱 {Loop.TicksPerSecond,4:F1}/s | UDP 이동 {Udp.AppliedCount} 중복버림 {Udp.DroppedCount} " +
-                    $"속도제한 {Udp.SpeedLimitedCount} 사칭 {Udp.SpoofedCount} | " +
+                    $"틱 {Loop.TicksPerSecond,4:F1}/s | UDP 방향입력 {Udp.AppliedCount} 중복버림 {Udp.DroppedCount} " +
+                    $"거부(남의키·연타) {Udp.RejectedCount} 사칭 {Udp.SpoofedCount} | " +
                     $"저장 큐 대기 {SaveQueue.Pending} 완료 {SaveQueue.Saved} 실패 {SaveQueue.Failed}");
             }
         }

@@ -387,6 +387,11 @@ namespace MazeEscape
             f.Line("  2  입장 코드로 들어가기");
             f.Line("  3  스테이지 랭킹 보기");
             f.Line("  Q  종료");
+            f.Line();
+            f.Line("  [ 게임 방법 ]", ConsoleColor.DarkGray);
+            f.Line("  두 사람이 캐릭터 하나를 같이 움직입니다. 방장은 W·S(위·아래), 들어온 사람은 A·D(왼쪽·오른쪽).", ConsoleColor.DarkGray);
+            f.Line("  한번 출발하면 멈추지 않습니다. 벽이나 장애물에 부딪히기 전에 방향을 바꿔 주세요.", ConsoleColor.DarkGray);
+            f.Line("  부딪히면 둘 다 처음부터. 코인을 모으며 종점까지 가면 클리어!", ConsoleColor.DarkGray);
         }
 
         private static void RenderPickStage(Frame f)
@@ -394,7 +399,8 @@ namespace MazeEscape
             f.Line(_pickForRanking ? "  [ 랭킹을 볼 스테이지 ]" : "  [ 방을 만들 스테이지 ]", ConsoleColor.White);
             f.Line();
             for (int i = 0; i < _stages.Count; i++)
-                f.Line($"  {i + 1}  {_stages[i].Name}  ({_stages[i].Width}x{_stages[i].Height})");
+                f.Line($"  {i + 1}  {Screen.Pad(_stages[i].Name, 10)}  {_stages[i].Width}x{_stages[i].Height}  " +
+                       $"한 칸 {_stages[i].StepMs / 1000.0:F2}초");
             f.Line();
             f.Line("  번호를 누르세요.  Esc 뒤로", ConsoleColor.DarkGray);
         }
@@ -409,6 +415,11 @@ namespace MazeEscape
             code.Add(("   ← 상대에게 알려 주세요", ConsoleColor.DarkGray));
             f.Line($"  스테이지   :  {_roomStage}");
             f.Line($"  인원       :  {string.Join(", ", _roomMembers)}  ({_roomMembers.Count}/2)");
+            f.Line();
+            // 서버 규칙과 같습니다 : 먼저 있던 사람(방장) = W·S, 들어온 사람 = A·D
+            for (int i = 0; i < _roomMembers.Count; i++)
+                f.Line($"  {Screen.Pad(_roomMembers[i], 12)} → {MazeRules.KeysName(MazeRules.KeysFor(i))}",
+                       _roomMembers[i] == _myNick ? ConsoleColor.Green : ConsoleColor.Cyan);
             f.Line();
             f.Line(_roomMembers.Count < 2 ? "  상대가 들어오면 바로 시작합니다..." : "  2명이 모였습니다. 곧 시작합니다...", ConsoleColor.Green);
             f.Line();

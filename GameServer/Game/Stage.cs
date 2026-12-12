@@ -13,16 +13,22 @@ namespace MazeEscape
         public int    Width  => Rows[0].Length;
         public int    Height => Rows.Count;
 
-        /// <summary>출발점 후보 (맵의 S 칸)</summary>
+        /// <summary>캐릭터가 한 칸 나아가는 간격 (ms). 작을수록 빠르고 어렵습니다.</summary>
+        public int    StepMs { get; }
+        public int    StepTicks => MazeRules.StepTicks(StepMs);
+
+        /// <summary>출발점 (맵의 S 칸). 여러 개면 첫 번째를 씁니다.</summary>
         public IReadOnlyList<(int X, int Y)> Spawns { get; }
+        public (int X, int Y) Start => Spawns[0];
 
         public int TotalCoins { get; }
 
-        public Stage(int id, string name, IReadOnlyList<string> rows)
+        public Stage(int id, string name, int stepMs, IReadOnlyList<string> rows)
         {
-            Id   = id;
-            Name = name;
-            Rows = rows;
+            Id     = id;
+            Name   = name;
+            StepMs = Math.Max(stepMs, MazeRules.MIN_STEP_MS);
+            Rows   = rows;
 
             var grid = new MazeGrid(rows);   // 줄 길이가 다르면 여기서 예외
             var spawns = new List<(int, int)>();
@@ -36,7 +42,7 @@ namespace MazeEscape
                     if (Tile.IsItem(c)) coins++;
                 }
 
-            if (spawns.Count < 2) throw new ArgumentException($"스테이지 {id} 출발점 후보(S)가 2개 미만입니다");
+            if (spawns.Count < 1) throw new ArgumentException($"스테이지 {id} 에 출발점(S)이 없습니다");
             if (!rows.Any(r => r.Contains(Tile.Goal))) throw new ArgumentException($"스테이지 {id} 에 종점(G)이 없습니다");
 
             Spawns     = spawns;
@@ -44,7 +50,7 @@ namespace MazeEscape
         }
 
         /// <summary>
-        /// 한 판(또는 재시작)용 새 맵. 출발점 후보 S 는 빈칸으로 바꾸고 코인은 전부 다시 놓습니다.
+        /// 한 판(또는 재시작)용 새 맵. 출발점 S 는 빈칸으로 바꾸고 코인은 전부 다시 놓습니다.
         /// </summary>
         public MazeGrid CreateGrid()
         {
@@ -53,7 +59,7 @@ namespace MazeEscape
             return grid;
         }
 
-        public StageInfo ToInfo() => new() { Id = Id, Name = Name, Width = Width, Height = Height };
+        public StageInfo ToInfo() => new() { Id = Id, Name = Name, Width = Width, Height = Height, StepMs = StepMs };
     }
 
     /// <summary>
@@ -83,49 +89,52 @@ namespace MazeEscape
             Log.Info($"[스테이지] 기본 맵 {_stages.Count}개를 불러왔습니다");
         }
 
-        /// <summary>sql/seed.sql 의 stages 와 같은 맵. 바꿀 때는 두 곳을 같이 바꿉니다.</summary>
+        /// <summary>
+        /// sql/seed.sql 의 stages 와 같은 맵. 바꿀 때는 두 곳을 같이 바꿉니다.
+        /// 캐릭터가 멈추지 않으므로 갈림길마다 미리 방향을 바꿔 둬야 합니다.
+        /// </summary>
         public static List<Stage> BuiltIn() => new()
         {
-            new Stage(1, "첫걸음", new[]
+            new Stage(1, "첫 출발", 250, new[]
             {
                 "#####################",
-                "#S....#.....C.....#G#",
-                "#.##..#.###.###.#.#.#",
-                "#.#C......#...#X#...#",
-                "#.#.###.#.#.#.#.###.#",
-                "#S..#C..X.....C.....#",
-                "###.#.#####.###.#.#.#",
-                "#C..#...#...#...#.#.#",
-                "#.###.#.#.#.#.###.#.#",
-                "#S....#C..#..C..X..S#",
+                "#S........#........C#",
+                "#.######..#..######.#",
+                "#.#C...#.....#...C#.#",
+                "#.#....#..C..#....#.#",
+                "#.....###...###.....#",
+                "#.#..........X....#.#",
+                "#.#C..#.......#..C#.#",
+                "#.######..#..######.#",
+                "#C........#........G#",
                 "#####################",
             }),
-            new Stage(2, "가시밭길", new[]
+            new Stage(2, "가시 회랑", 200, new[]
             {
                 "#####################",
-                "#S..X....C....X...CS#",
-                "#.#.#.#####.#.#.###.#",
-                "#.#...#..C#.#X#.#...#",
-                "#.#####.#.#.#.#.#.###",
-                "#C..X...#...X...#..G#",
-                "###.#.#######.#####.#",
-                "#...#.X..C..#.....X.#",
-                "#.#.#.#.###.#.###.#.#",
-                "#S#...C...X...C.....#",
+                "#S.....X.....X.....C#",
+                "#.###.....#.....###.#",
+                "#.#C..X.#####.X..C#.#",
+                "#.#...............#.#",
+                "#....X####.####X....#",
+                "#.#...............#.#",
+                "#.#C..X.#####.X..C#.#",
+                "#.###.....#.....###.#",
+                "#C.....X.....X.....G#",
                 "#####################",
             }),
-            new Stage(3, "보석 미로", new[]
+            new Stage(3, "보석 정원", 160, new[]
             {
                 "#####################",
-                "#S........D........S#",
-                "#.##.#.##X#X##.#.##.#",
-                "#.#C.#.#.....#.#.#C.#",
-                "#.#..X.#.###.#.X.#..#",
-                "#.##.#...#G#...#.##.#",
-                "#.D#.###.#.#.###.#D.#",
-                "#..#...#.....#...#..#",
-                "##.###.###X###.###.##",
-                "#S...C.....C.....C.S#",
+                "#S........D........C#",
+                "#.#.#.###.#.###.#.#.#",
+                "#.X.#...#...#...#.X.#",
+                "###.###.#.X.#.###.###",
+                "#D....X...D...X....D#",
+                "###.###.#.X.#.###.###",
+                "#.X.#...#...#...#.X.#",
+                "#.#.#.###.#.###.#.#.#",
+                "#C........D........G#",
                 "#####################",
             }),
         };

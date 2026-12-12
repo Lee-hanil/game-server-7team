@@ -12,26 +12,26 @@ namespace MazeEscape
     ///
     ///  받기 : HELLO|playerId|udpToken   UDP 주소 등록
     ///         MOVE|playerId|seq|dir       이동 입력 (방향만. 위치는 서버가 계산)
-    ///  보내기 : STATE|tick|id,x,y,ack|...  틱마다 Room 이 보냄
+    ///  보내기 : STATE|tick|x,y,dir,...|id,ack|...  틱마다 Room 이 보냄
     /// </summary>
     public class UdpServer
     {
         private Socket _socket = null!;
 
-        private int _applied, _dropped, _speedLimited, _spoofed;
+        private int _applied, _dropped, _rejected, _spoofed;
 
-        /// <summary>실제로 한 칸 움직인 입력 수</summary>
+        /// <summary>받아 준 방향 입력 수</summary>
         public int AppliedCount      => Volatile.Read(ref _applied);
         /// <summary>중복·역순이라 버린 입력 수</summary>
         public int DroppedCount      => Volatile.Read(ref _dropped);
-        /// <summary>속도 제한으로 거부한 입력 수 (치팅 방어)</summary>
-        public int SpeedLimitedCount => Volatile.Read(ref _speedLimited);
+        /// <summary>남의 키·입력 연타로 거부한 입력 수 (치팅 방어)</summary>
+        public int RejectedCount     => Volatile.Read(ref _rejected);
         /// <summary>등록되지 않은 주소에서 온 입력 수 (사칭)</summary>
         public int SpoofedCount      => Volatile.Read(ref _spoofed);
 
         public void CountApplied()      => Interlocked.Increment(ref _applied);
         public void CountDropped()      => Interlocked.Increment(ref _dropped);
-        public void CountSpeedLimited() => Interlocked.Increment(ref _speedLimited);
+        public void CountRejected()     => Interlocked.Increment(ref _rejected);
 
         public async Task StartAsync()
         {

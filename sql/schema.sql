@@ -8,6 +8,9 @@
 --  ※ 서버를 켰는데 maze_escape DB 가 없으면 서버가 이 파일과 seed.sql 을 자동으로 실행합니다.
 --  ※ 다시 실행하면 테이블을 지우고 새로 만듭니다 (기록이 모두 지워짐).
 --
+--  게임 방식 : 두 사람이 캐릭터 하나를 같이 움직입니다 (방장 W·S, 들어온 사람 A·D).
+--             캐릭터는 멈추지 않고 stages.step_ms 마다 한 칸씩 나아가며, 벽·장애물에 부딪히면 둘 다 재시작.
+--
 --  ERD 의 item_pickups(코인 획득 기록)는 MongoDB match_logs 컬렉션의 pickups 배열로 옮겼습니다.
 --  이동 궤적·사망 위치처럼 판마다 모양이 다른 로그는 MongoDB 에,
 --  판 결과·점수처럼 정확히 맞아야 하는 것은 MySQL 에 트랜잭션으로 저장합니다.
@@ -34,8 +37,9 @@ CREATE TABLE stages (
     name          VARCHAR(30)  NOT NULL,
     width         INT          NOT NULL,
     height        INT          NOT NULL,
-    map_data      JSON         NOT NULL COMMENT '맵 한 줄씩 문자열 배열. # 벽, X 장애물, C 코인, D 보석, G 종점, S 출발점 후보, . 빈칸',
-    spawn_points  JSON         NOT NULL COMMENT '출발점 후보 [[x,y], ...]',
+    step_ms       INT          NOT NULL DEFAULT 200 COMMENT '캐릭터가 한 칸 나아가는 간격(ms). 작을수록 빠르고 어려움',
+    map_data      JSON         NOT NULL COMMENT '맵 한 줄씩 문자열 배열. # 벽, X 장애물, C 코인, D 보석, G 종점, S 출발점, . 빈칸',
+    spawn_points  JSON         NOT NULL COMMENT '출발점 [[x,y], ...] (첫 번째를 씀)',
     total_coins   INT          NOT NULL,
     PRIMARY KEY (id)
 ) ENGINE = InnoDB COMMENT '맵 하나';
@@ -98,8 +102,10 @@ CREATE TABLE matches (
 CREATE TABLE match_results (
     match_id         BIGINT  NOT NULL,
     player_id        INT     NOT NULL,
-    coins_collected  INT     NOT NULL COMMENT '클리어한(마지막) 시도에서 모은 코인 수',
-    deaths_count     INT     NOT NULL,
+    control_keys     CHAR(2) NOT NULL COMMENT '맡은 키 : WS (방장, 위·아래) / AD (들어온 사람, 왼쪽·오른쪽)',
+    coins_collected  INT     NOT NULL COMMENT '클리어한(마지막) 시도에서 이 사람이 방향을 정하고 있을 때 먹은 코인 수',
+    deaths_count     INT     NOT NULL COMMENT '이 사람 방향일 때 벽·장애물에 부딪힌 횟수 (판 전체)',
+    turns_count      INT     NOT NULL DEFAULT 0 COMMENT '방향을 바꾼 횟수 (판 전체)',
     score            INT     NOT NULL,
     PRIMARY KEY (match_id, player_id),
     KEY ix_match_results_player (player_id),

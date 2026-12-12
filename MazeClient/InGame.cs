@@ -6,53 +6,59 @@ using Newtonsoft.Json.Linq;
 
 namespace MazeEscape
 {
-    /// <summary>인게임 화면 (GAME_START 부터 클리어 / 상대 이탈까지)</summary>
+    /// <summary>
+    /// 인게임 화면 (GAME_START 부터 클리어 / 상대 이탈까지)
+    ///
+    /// 두 사람이 캐릭터 하나를 같이 움직입니다. 나는 내 키(W·S 또는 A·D)로 방향만 바꾸고,
+    /// 캐릭터는 서버가 정한 간격으로 멈추지 않고 나아갑니다.
+    /// </summary>
     public static partial class Program
     {
         private static long     _matchId;
         private static string   _stageName = "";
         private static MazeGrid _grid = null!;
         private static int      _attempt;
+        private static int      _stepMs, _stepTicks;
+        private static int      _startX, _startY;
         private static readonly Stopwatch _elapsed = new();
         private static Dictionary<string, int> _itemScores = new();
 
-        // ── 나 (클라 예측) ──
-        private static readonly Predictor _me = new();
-
-        // ── 상대 ──
+        // ── 사람과 키 ──
+        private static string _myKeys = "";
         private static int    _partnerId;
         private static string _partnerNick = "";
-        /// <summary>서버가 마지막으로 알려 준 상대 칸 (보간 전 원본)</summary>
-        private static int    _partnerX, _partnerY;
-        /// <summary>상대는 100ms 전 서버 상태를 부드럽게 이어 그립니다 (Interpolation.cs)</summary>
-        private static readonly Interpolator _partnerView = new();
-        /// <summary>I 키로 보간을 끄면 받은 칸을 그대로 그립니다 (비교 시연용)</summary>
-        private static bool _interpOn = true;
-        private static double _tickMs = MazeRules.TICK_MS;
+        private static string _partnerKeys = "";
 
-        /// <summary>최근 사건 몇 줄 (코인, 사망 등)</summary>
+        // ── 캐릭터 (서버 상태 · 예측 · 보간) ──
+        private static readonly ServerClock  _clock = new();
+        private static readonly Predictor    _predictor = new();
+        private static readonly Interpolator _view = new();
+        /// <summary>P 키 : 예측 끄기 (서버 상태를 보간해서만 그림)</summary>
+        private static bool _predOn = true;
+        /// <summary>I 키 : 보간 끄기 (받은 칸을 그대로 그림)</summary>
+        private static bool _interpOn = true;
+        /// <summary>지금 방향을 정한 사람 (서버가 알려 준 값)</summary>
+        private static int  _steererId;
+
+        /// <summary>최근 사건 몇 줄 (코인, 부딪힘 등)</summary>
         private static readonly List<string> _events = new();
 
-        // ── 이동 입력 ──
+        // ── 방향 입력 ──
         private static int  _seq;
-        private static long _lastMoveSentMs = -100000;
-        /// <summary>이번 프레임에 눌린 이동 방향 (여러 개 눌렸으면 마지막 것)</summary>
-        private static string? _wantDir;
+        private static long _lastForeignNoticeMs = -100000;
 
         // ── 서버 위치 동기화 ──
         private static long _lastStateTick = -1;
-        private static int  _stateReceived, _stateDroppedOld;
-        private static int  _serverAck;
+        private static int  _myAck;
         private static long _lastCorrectionMs = -100000;
+        private static int  _stateReceived, _stateDroppedOld;
 
         // ── 점수·상태 (서버가 알려 준 값만 씀) ──
         private static int  _myScore, _partnerScore, _teamScore;
-        private static bool _meArrived, _partnerArrived;
         /// <summary>재시작 대기가 끝나는 시각 (경과 시간 기준 ms)</summary>
         private static long _frozenUntilMs;
-        /// <summary>죽은 자리 표시 (잠깐 보여 줌)</summary>
-        private static List<PlayerPos> _deathMarks = new();
-        private static string _deathText = "";
+        private static (int X, int Y)? _crashMark;
+        private static string _crashText = "";
 
         // ── 결과 ──
         private static StageClear? _clear;
@@ -60,16 +66,17 @@ namespace MazeEscape
         private static ClearRank?  _clearRank;
         private static string _leftNick = "";
 
+        private static long NowMs => (long)_elapsed.Elapsed.TotalMilliseconds;
+
         static partial void HandleGameTcp(int type, JObject p)
         {
             switch (type)
             {
-                case PacketType.GAME_START:     OnGameStart(p.ToObject<GameStart>()!);         break;
-                case PacketType.COIN_PICKED:    OnCoinPicked(p.ToObject<CoinPicked>()!);       break;
-                case PacketType.PLAYER_DIED:    OnPlayerDied(p.ToObject<PlayerDied>()!);       break;
-                case PacketType.PLAYER_ARRIVED: OnPlayerArrived(p.ToObject<PlayerArrived>()!); break;
-                case PacketType.STAGE_CLEAR:    OnStageClear(p.ToObject<StageClear>()!);       break;
-                case PacketType.PARTNER_LEFT:   OnPartnerLeft(p.ToObject<PartnerLeft>()!);     break;
+                case PacketType.GAME_START:   OnGameStart(p.ToObject<GameStart>()!);     break;
+                case PacketType.COIN_PICKED:  OnCoinPicked(p.ToObject<CoinPicked>()!);   break;
+                case PacketType.PLAYER_DIED:  OnCrash(p.ToObject<PlayerDied>()!);        break;
+                case PacketType.STAGE_CLEAR:  OnStageClear(p.ToObject<StageClear>()!);   break;
+                case PacketType.PARTNER_LEFT: OnPartnerLeft(p.ToObject<PartnerLeft>()!); break;
                 case PacketType.CLEAR_RANK:
                     ClearRank r = p.ToObject<ClearRank>()!;
                     if (r.MatchId == _matchId) _clearRank = r;
@@ -77,7 +84,47 @@ namespace MazeEscape
             }
         }
 
-        private static string NameOf(int playerId) => playerId == _myId ? "나" : _partnerNick;
+        private static string NameOf(int playerId) =>
+            playerId == _myId ? "나" : playerId == _partnerId ? _partnerNick : "?";
+
+        private static void OnGameStart(GameStart g)
+        {
+            _matchId    = g.MatchId;
+            _stageName  = g.StageName;
+            _grid       = new MazeGrid(g.Rows);
+            _attempt    = g.Attempt;
+            _itemScores = g.ItemScores;
+            _stepMs     = g.StepMs;
+            _stepTicks  = g.StepTicks;
+            _startX     = g.StartX;
+            _startY     = g.StartY;
+
+            foreach (PlayerSlot s in g.Players)
+            {
+                if (s.PlayerId == _myId) _myKeys = s.Keys;
+                else { _partnerId = s.PlayerId; _partnerNick = s.Nickname; _partnerKeys = s.Keys; }
+            }
+
+            _clock.Reset(g.TickMs);
+            _predictor.Reset(_grid, g.StartX, g.StartY, g.StepTicks);
+            _predictor.ResetCorrections();
+            _view.Reset(g.StartX, g.StartY, g.StepTicks);
+
+            _events.Clear();
+            _lastStateTick = -1;
+            _stateReceived = _stateDroppedOld = 0;
+            _steererId = 0;
+            _myScore = _partnerScore = _teamScore = 0;
+            _frozenUntilMs = 0;
+            _crashMark = null;
+            _clear = null;
+            _clearRank = null;
+            _elapsed.Restart();
+
+            AddEvent($"게임 시작! 상대 : {_partnerNick}");
+            AddEvent($"내 키는 {MazeRules.KeysName(_myKeys)}, {_partnerNick} 키는 {MazeRules.KeysName(_partnerKeys)}");
+            ChangeScene(Scene.InGame);
+        }
 
         private static void OnCoinPicked(CoinPicked c)
         {
@@ -85,10 +132,10 @@ namespace MazeEscape
             _grid[c.X, c.Y] = Tile.Empty;
             if (c.PlayerId == _myId) _myScore = c.PlayerScore; else _partnerScore = c.PlayerScore;
             _teamScore = c.TeamScore;
-            AddEvent($"{NameOf(c.PlayerId)} {(c.Tile == Tile.Gem ? "보석" : "코인")} +{c.ItemScore}  (팀 {c.TeamScore}점)");
+            AddEvent($"{(c.Tile == Tile.Gem ? "보석" : "코인")} +{c.ItemScore}  ({NameOf(c.PlayerId)} 방향)  팀 {c.TeamScore}점");
         }
 
-        private static void OnPlayerDied(PlayerDied d)
+        private static void OnCrash(PlayerDied d)
         {
             if (_scene != Scene.InGame) return;
 
@@ -98,26 +145,18 @@ namespace MazeEscape
                     if (Tile.IsItem(_grid[x, y])) _grid[x, y] = Tile.Empty;
             foreach (CoinPos c in d.Coins) _grid[c.X, c.Y] = c.Tile;
 
-            foreach (PlayerPos p in d.Positions)
-            {
-                if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);   // 확인 안 된 입력도 버립니다
-                else { _partnerX = p.X; _partnerY = p.Y; _partnerView.Reset(p.X, p.Y, _tickMs, resetClock: false); }
-            }
+            // 출발점으로. 확인 안 된 입력도 버립니다.
+            _startX = d.StartX; _startY = d.StartY;
+            _predictor.Reset(_grid, d.StartX, d.StartY, _stepTicks);
+            _view.Reset(d.StartX, d.StartY, _stepTicks);
+            _steererId = 0;
 
             _attempt = d.Attempt;
             _myScore = _partnerScore = _teamScore = 0;
-            _meArrived = _partnerArrived = false;
-            _frozenUntilMs = (long)_elapsed.Elapsed.TotalMilliseconds + d.FreezeMs;
-            _deathMarks = d.DeathPositions;
-            _deathText = string.Join(", ", d.DeadPlayerIds.Select(NameOf)) + " 사망!";
-            AddEvent($"{_deathText}  둘 다 새 출발점에서 다시 시작 (시도 {d.Attempt})");
-        }
-
-        private static void OnPlayerArrived(PlayerArrived a)
-        {
-            if (_scene != Scene.InGame) return;
-            if (a.PlayerId == _myId) _meArrived = true; else _partnerArrived = true;
-            AddEvent(a.PlayerId == _myId ? "종점 도착! 상대를 기다립니다" : $"{_partnerNick} 종점 도착, 기다리는 중");
+            _frozenUntilMs = NowMs + d.FreezeMs;
+            _crashMark = (d.DeathX, d.DeathY);
+            _crashText = $"{(d.Cause == "WALL" ? "벽" : "장애물")}에 부딪힘! ({NameOf(d.SteeredBy)} 방향)";
+            AddEvent($"{_crashText}  둘 다 처음부터 (시도 {d.Attempt})");
         }
 
         private static void OnStageClear(StageClear c)
@@ -131,40 +170,6 @@ namespace MazeEscape
             if (_scene != Scene.InGame) return;
             _leftNick = p.Nickname;
             ChangeScene(Scene.PartnerLeft);
-        }
-
-        private static void OnGameStart(GameStart g)
-        {
-            _matchId    = g.MatchId;
-            _stageName  = g.StageName;
-            _grid       = new MazeGrid(g.Rows);
-            _attempt    = g.Attempt;
-            _itemScores = g.ItemScores;
-            _tickMs     = g.TickMs > 0 ? g.TickMs : MazeRules.TICK_MS;
-            _events.Clear();
-            _stateReceived = _stateDroppedOld = 0;
-
-            foreach (PlayerPos p in g.Players)
-            {
-                if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);
-                else
-                {
-                    _partnerId = p.PlayerId; _partnerNick = p.Nickname; _partnerX = p.X; _partnerY = p.Y;
-                    _partnerView.Reset(p.X, p.Y, _tickMs, resetClock: true);
-                }
-            }
-
-            _lastStateTick = -1;
-            _wantDir = null;
-            _myScore = _partnerScore = _teamScore = 0;
-            _meArrived = _partnerArrived = false;
-            _frozenUntilMs = 0;
-            _deathMarks = new();
-            _clear = null;
-            _clearRank = null;
-            _elapsed.Restart();
-            AddEvent($"게임 시작! 상대 : {_partnerNick}");
-            ChangeScene(Scene.InGame);
         }
 
         private static void AddEvent(string msg)
@@ -185,25 +190,35 @@ namespace MazeEscape
             }
             if (_scene != Scene.InGame) return;
 
+            string? dir = key.Key switch
+            {
+                ConsoleKey.W or ConsoleKey.UpArrow    => "W",
+                ConsoleKey.S or ConsoleKey.DownArrow  => "S",
+                ConsoleKey.A or ConsoleKey.LeftArrow  => "A",
+                ConsoleKey.D or ConsoleKey.RightArrow => "D",
+                _ => null,
+            };
+            if (dir != null) { TryTurn(dir); return; }
+
             switch (key.Key)
             {
-                case ConsoleKey.W: case ConsoleKey.UpArrow:    _wantDir = "W"; break;
-                case ConsoleKey.S: case ConsoleKey.DownArrow:  _wantDir = "S"; break;
-                case ConsoleKey.A: case ConsoleKey.LeftArrow:  _wantDir = "A"; break;
-                case ConsoleKey.D: case ConsoleKey.RightArrow: _wantDir = "D"; break;
-
                 case ConsoleKey.H:
                     SpeedHackTest();
-                    break;
-
-                case ConsoleKey.I:
-                    _interpOn = !_interpOn;
-                    AddEvent(_interpOn ? "[시연] 상대 보간 켬 (100ms 전 상태를 부드럽게)" : "[시연] 상대 보간 끔 (받은 칸 그대로)");
                     break;
 
                 case ConsoleKey.L:
                     _net.LagMs = _net.LagMs switch { 0 => 100, 100 => 200, _ => 0 };
                     AddEvent($"[시연] 인공 지연 {_net.LagMs}ms (UDP 왕복)");
+                    break;
+
+                case ConsoleKey.P:
+                    _predOn = !_predOn;
+                    AddEvent(_predOn ? "[시연] 예측 켬 (내 입력이 바로 보임)" : "[시연] 예측 끔 (서버 답을 기다렸다 그림)");
+                    break;
+
+                case ConsoleKey.I:
+                    _interpOn = !_interpOn;
+                    AddEvent(_interpOn ? "[시연] 보간 켬 (칸 사이를 부드럽게)" : "[시연] 보간 끔 (받은 칸 그대로)");
                     break;
 
                 case ConsoleKey.Escape:
@@ -215,86 +230,91 @@ namespace MazeEscape
             }
         }
 
-        /// <summary>
-        /// 키를 다 읽은 뒤 한 번 부릅니다.
-        /// 키를 꾹 누르면 OS 키 반복으로 초당 30번씩 들어오는데,
-        /// 정상 클라이언트는 120ms 에 한 칸만 보냅니다 (서버 제한 100ms 보다 조금 느리게).
-        /// </summary>
-        static partial void GameKeysDone()
+        static partial void GameKeysDone() { }
+
+        /// <summary>방향 키 하나. 내 키가 아니면 보내지 않고, 이미 그 방향이면 다시 보내지 않습니다.</summary>
+        private static void TryTurn(string dir)
         {
-            if (_scene != Scene.InGame || _wantDir == null) return;
+            long now = NowMs;
+            if (now < _frozenUntilMs) return;
 
-            long now = (long)_elapsed.Elapsed.TotalMilliseconds;
-
-            // 재시작 대기 중이거나 종점에서 기다리는 중이면 보내지 않습니다 (보내도 서버가 무시)
-            if (now < _frozenUntilMs || _meArrived) { _wantDir = null; return; }
-
-            if (now - _lastMoveSentMs >= MazeRules.CLIENT_MOVE_INTERVAL_MS)
+            if (!_myKeys.Contains(dir))
             {
-                SendMove(_wantDir);
-                _lastMoveSentMs = now;
+                if (now - _lastForeignNoticeMs > 1500)
+                {
+                    _lastForeignNoticeMs = now;
+                    AddEvent($"'{dir}' 는 {_partnerNick} 담당입니다. 내 키는 {MazeRules.KeysName(_myKeys)}");
+                }
+                return;
             }
-            _wantDir = null;
+
+            // 키를 꾹 누르면 OS 키 반복으로 같은 키가 계속 들어옵니다. 방향이 그대로면 보낼 필요가 없습니다.
+            var cur = _predictor.Predict(_clock.Now(now));
+            if (cur.Moving && cur.Dir == dir) return;
+
+            SendTurn(dir);
         }
 
-        private static void SendMove(string dir)
+        private static void SendTurn(string dir)
         {
             if (!_net.UdpReady) return;
             _seq++;
-            _lastSentDir = dir;
             _net.SendUdp($"{UdpTag.MOVE}|{_myId}|{_seq}|{dir}");
 
-            // 서버 답을 기다리지 않고 바로 움직여 봅니다 (클라 예측)
-            _me.ApplyLocal(_seq, dir);
+            // 서버 답을 기다리지 않고 바로 방향을 바꿔 그립니다 (클라 예측)
+            _predictor.AddLocal(_seq, dir, _clock.Now(NowMs));
         }
 
         /// <summary>
-        /// [치팅 방어 시연] 조작된 클라이언트처럼 이동 입력 10개를 한 번에 보냅니다.
-        /// 서버는 초당 10칸(버스트 2칸)까지만 움직여 주고 나머지는 거부합니다.
+        /// [치팅 방어 시연] 조작된 클라이언트처럼 상대 키로 방향 입력을 마구 보냅니다.
+        /// 서버는 자기 키가 아닌 입력과 너무 빠른 입력을 거부하고, 이 클라이언트는 예측했던 방향을 서버 위치로 되돌립니다.
         /// </summary>
         private static void SpeedHackTest()
         {
-            string dir = _lastSentDir ?? "D";
-            for (int i = 0; i < 10; i++) SendMove(dir);
-            AddEvent($"[핵 시연] '{dir}' 이동 10개를 한 번에 보냄 → 서버가 속도 제한");
+            if (!_net.UdpReady || _partnerKeys.Length < 2) return;
+            for (int i = 0; i < 10; i++)
+                SendTurn(_partnerKeys[i % 2].ToString());
+            AddEvent($"[핵 시연] 상대 키({_partnerKeys[0]}·{_partnerKeys[1]})로 방향 입력 10개 → 서버가 거부");
         }
 
-        private static string? _lastSentDir;
-
         // ═══════════════════════════════════════
-        // UDP STATE|tick|id,x,y,ack|id,x,y,ack
+        // UDP STATE|tick|x,y,dir,moving,nextStepTick,stepTicks,steererId|id,ack|id,ack
         // ═══════════════════════════════════════
         static partial void HandleUdpGame(string msg)
         {
             if (_scene != Scene.InGame || !msg.StartsWith(UdpTag.STATE)) return;
 
             string[] parts = msg.Split('|');
-            if (parts.Length < 2 || !long.TryParse(parts[1], out long tick)) return;
+            if (parts.Length < 3 || !long.TryParse(parts[1], out long tick)) return;
 
             // UDP 는 순서가 바뀔 수 있습니다. 이미 받은 틱보다 오래된 STATE 는 버립니다.
             if (tick <= _lastStateTick) { _stateDroppedOld++; return; }
-            _lastStateTick = tick;
-            _stateReceived++;
-            long nowMs = (long)_elapsed.Elapsed.TotalMilliseconds;
 
-            for (int i = 2; i < parts.Length; i++)
+            string[] c = parts[2].Split(',');
+            if (c.Length < 7 ||
+                !int.TryParse(c[0], out int x) || !int.TryParse(c[1], out int y) ||
+                !long.TryParse(c[4], out long next) || !int.TryParse(c[5], out int stepTicks) ||
+                !int.TryParse(c[6], out int steerer)) return;
+            string dir = c[2];
+            bool moving = c[3] == "1";
+
+            int ack = _myAck;
+            for (int i = 3; i < parts.Length; i++)
             {
                 string[] f = parts[i].Split(',');
-                if (f.Length < 4) continue;
-                if (!int.TryParse(f[0], out int id) || !int.TryParse(f[1], out int x) ||
-                    !int.TryParse(f[2], out int y)  || !int.TryParse(f[3], out int ack)) continue;
-
-                if (id == _myId)
-                {
-                    _serverAck = ack;
-                    if (_me.Reconcile(x, y, ack)) _lastCorrectionMs = (long)_elapsed.Elapsed.TotalMilliseconds;
-                }
-                else if (id == _partnerId)
-                {
-                    _partnerX = x; _partnerY = y;
-                    _partnerView.Add(tick, x, y, nowMs);
-                }
+                if (f.Length >= 2 && int.TryParse(f[0], out int id) && id == _myId && int.TryParse(f[1], out int a)) ack = a;
             }
+
+            _lastStateTick = tick;
+            _stateReceived++;
+            _myAck = ack;
+            _steererId = steerer;
+
+            long now = NowMs;
+            _clock.OnTick(tick, now);
+            _view.Add(tick, x, y);
+            if (_predictor.OnServerState(tick, x, y, dir, moving, next, stepTicks, ack))
+                _lastCorrectionMs = now;
         }
 
         // ═══════════════════════════════════════
@@ -321,10 +341,11 @@ namespace MazeEscape
             f.Line($"  클리어 시간 {FormatTime(c.ClearTimeMs)}");
             f.Line($"  시도 횟수   {c.Attempts} 번");
             f.Line();
-            f.Line("  닉네임          코인   점수   사망", ConsoleColor.DarkGray);
+            f.Line("  닉네임          방향 전환   코인   점수   부딪힘", ConsoleColor.DarkGray);
             foreach (PlayerResult p in c.Players)
-                f.Line($"  {Screen.Pad(p.Nickname, 14)}  {p.Coins,4}   {p.Score,4}   {p.Deaths,4}",
+                f.Line($"  {Screen.Pad(p.Nickname, 14)}  {p.Turns,8}   {p.Coins,4}   {p.Score,4}   {p.Deaths,6}",
                        p.PlayerId == _myId ? ConsoleColor.Green : ConsoleColor.Cyan);
+            f.Line("  (코인·부딪힘은 그 순간 방향을 정하고 있던 사람 몫)", ConsoleColor.DarkGray);
             f.Line();
             RenderResultRank(f, c);
             f.Line();
@@ -377,28 +398,70 @@ namespace MazeEscape
             f.Line("  엔터  로비로", ConsoleColor.DarkGray);
         }
 
+        // ── 이번 프레임에 그릴 캐릭터 위치 (한 프레임 안에서는 같은 값을 씁니다) ──
+        private static (double X, double Y) _drawPos;
+        private static (double X, double Y)? _ghostPos;
+        private static string _drawDir = MazeRules.NO_DIR;
+        private static bool   _drawMoving;
+
+        private static void ComputeDrawPositions()
+        {
+            long now = NowMs;
+            double nowTick = _clock.Now(now);
+
+            // 서버가 확인한 위치: 보간이 켜져 있으면 100ms 전 서버 시각을 부드럽게, 꺼져 있으면 받은 칸 그대로
+            (double X, double Y) server = _interpOn
+                ? _view.Sample(nowTick - Interpolator.RENDER_DELAY_MS / _clock.TickMs)
+                : (_predictor.ServerX, _predictor.ServerY);
+
+            if (_predOn)
+            {
+                var p = _predictor.Predict(nowTick);
+                _drawPos = (p.X, p.Y);
+                _drawDir = p.Dir;
+                _drawMoving = p.Moving;
+                // 예측과 서버 확인 위치가 한 칸 이상 벌어지면(지연·보정·핵 거부) 같이 보여 줍니다
+                _ghostPos = Math.Abs(server.X - p.X) + Math.Abs(server.Y - p.Y) >= 1.0 ? server : null;
+            }
+            else
+            {
+                _drawPos = server;
+                _drawDir = _predictor.ServerDir;
+                _drawMoving = _predictor.ServerMoving;
+                _ghostPos = null;
+            }
+        }
+
         private static void RenderInGame(Frame f)
         {
+            ComputeDrawPositions();
+            long now = NowMs;
+
+            string steer = _steererId == 0 ? "" : $"  ({NameOf(_steererId)})";
+            string heading = !_drawMoving
+                ? (now < _frozenUntilMs ? "대기" : "출발 전 - 아무 방향키로 출발!")
+                : $"{MazeRules.DirName(_drawDir)}{steer}";
+
             var hud = new List<(string, ConsoleColor)>
             {
-                ($"스테이지  {_stageName}",                  ConsoleColor.White),
-                ($"판 번호   #{_matchId}",                    ConsoleColor.DarkGray),
-                ($"시도      {_attempt} 번째",                ConsoleColor.Gray),
-                ($"경과      {FormatTime((long)_elapsed.Elapsed.TotalMilliseconds)}", ConsoleColor.Gray),
-                ($"팀 점수   {_teamScore}",                   ConsoleColor.Yellow),
-                ($"@@ 나   {_myNick}  {_myScore}점{(_meArrived ? "  [도착, 대기 중]" : "")}",           ConsoleColor.Green),
-                ($"&& 상대 {_partnerNick}  {_partnerScore}점{(_partnerArrived ? "  [도착, 대기 중]" : "")}", ConsoleColor.Cyan),
-                (FrozenText(), ConsoleColor.Red),
-                ("## 벽   XX 장애물(닿으면 둘 다 재시작)",     ConsoleColor.DarkGray),
-                ("$  코인 <> 보석    [] 종점",                ConsoleColor.DarkGray),
+                ($"스테이지  {_stageName}  (한 칸 {_stepMs / 1000.0:F2}초)", ConsoleColor.White),
+                ($"판 번호   #{_matchId}",                              ConsoleColor.DarkGray),
+                ($"시도      {_attempt} 번째",                          ConsoleColor.Gray),
+                ($"경과      {FormatTime(now)}",                        ConsoleColor.Gray),
+                ($"팀 점수   {_teamScore}",                             ConsoleColor.Yellow),
+                ($"나   {_myKeys[0]}·{_myKeys[1]}  {_myNick}  {_myScore}점",          ConsoleColor.Green),
+                ($"상대 {_partnerKeys[0]}·{_partnerKeys[1]}  {_partnerNick}  {_partnerScore}점", ConsoleColor.Cyan),
+                ($"진행      {heading}",                                _drawMoving ? ConsoleColor.White : ConsoleColor.Yellow),
+                (FrozenText(now),                                      ConsoleColor.Red),
+                ("## 벽  XX 장애물 (부딪히면 둘 다 처음부터)",         ConsoleColor.DarkGray),
+                ("$ 코인  <> 보석  [] 종점  @@ 캐릭터",                ConsoleColor.DarkGray),
             };
 
-            _partnerDraw = PartnerDrawPos();   // 한 프레임 안에서는 같은 위치를 씁니다
             for (int y = 0; y < _grid.Height; y++)
             {
                 var line = f.NewLine();
                 line.Add(("  ", ConsoleColor.Gray));
-                AppendMapRow(line, y);
+                AppendMapRow(line, y, now);
                 line.Add(("   ", ConsoleColor.Gray));
                 if (y < hud.Count) line.Add(hud[y]);
             }
@@ -407,26 +470,32 @@ namespace MazeEscape
             foreach (string e in _events) f.Line("  " + e, ConsoleColor.Gray);
             for (int i = _events.Count; i < 4; i++) f.Line();
             f.Line();
-            bool justCorrected = (long)_elapsed.Elapsed.TotalMilliseconds - _lastCorrectionMs < 700;
-            f.Line($"  [예측] 보낸 seq {_seq} · 서버 처리 seq {_serverAck} · 확인 대기 입력 {_me.PendingCount}개 · " +
-                   $"보정 {_me.Corrections}회{(justCorrected ? "  ← 서버 위치로 되돌림" : "")}",
-                   justCorrected ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
+
+            bool justCorrected = now - _lastCorrectionMs < 700;
+            f.Line(_predOn
+                   ? $"  [예측] 보낸 seq {_seq} · 서버 처리 seq {_myAck} · 확인 대기 입력 {_predictor.PendingCount}개 · " +
+                     $"보정 {_predictor.Corrections}회{(justCorrected ? "  ← 서버 위치로 맞춤" : "")}"
+                   : "  [예측 꺼짐] 서버가 확인한 위치만 그림 (내 입력도 왕복 지연 뒤에 보임)",
+                   justCorrected && _predOn ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
             f.Line(_interpOn
-                   ? $"  [보간] 상대 = {Interpolator.RENDER_DELAY_MS}ms 전 서버 상태 · 그리는 틱 {_partnerView.RenderTick:F1} / 받은 틱 {_partnerView.LatestTick}"
-                   : "  [보간 꺼짐] 상대를 받은 칸 그대로 그림",
+                   ? $"  [보간] 서버 위치 = {Interpolator.RENDER_DELAY_MS}ms 전 상태를 부드럽게 · 그리는 틱 {_view.RenderTick:F1} / 받은 틱 {_clock.LatestTick}"
+                   : "  [보간 꺼짐] 서버 위치를 받은 칸 그대로 그림",
                    ConsoleColor.DarkGray);
-            f.Line($"  [UDP] STATE {_stateReceived}개 받음 · 순서가 늦어 버린 것 {_stateDroppedOld}개", ConsoleColor.DarkGray);
-            f.Line($"  W A S D 이동   H 스피드핵 시연   L 인공 지연({_net.LagMs}ms)   I 보간 {(_interpOn ? "끄기" : "켜기")}   Q 나가기", ConsoleColor.DarkGray);
+            f.Line($"  [UDP] STATE {_stateReceived}개 받음 · 순서가 늦어 버린 것 {_stateDroppedOld}개 · 서버 위치 ({_predictor.ServerX},{_predictor.ServerY})",
+                   ConsoleColor.DarkGray);
+            f.Line($"  내 키 {_myKeys[0]} {_myKeys[1]}   H 핵 시연   L 지연({_net.LagMs}ms)   " +
+                   $"P 예측 {(_predOn ? "끄기" : "켜기")}   I 보간 {(_interpOn ? "끄기" : "켜기")}   Q 나가기",
+                   ConsoleColor.DarkGray);
         }
 
-        private static string FrozenText()
+        private static string FrozenText(long now)
         {
-            long left = _frozenUntilMs - (long)_elapsed.Elapsed.TotalMilliseconds;
-            return left > 0 ? $"{_deathText} {left / 1000.0:F1}초 뒤 재시작" : "";
+            long left = _frozenUntilMs - now;
+            return left > 0 ? $"{_crashText} {left / 1000.0:F1}초 뒤 다시" : "";
         }
 
-        /// <summary>맵 한 줄을 한 칸 = 글자 2개로 그립니다. 같은 색은 한 조각으로 묶습니다.</summary>
-        private static void AppendMapRow(List<(string Text, ConsoleColor Color)> line, int y)
+        /// <summary>맵 한 줄을 한 칸 = 글자 2개로 그립니다. 캐릭터는 반 칸(글자 1개) 단위로 그립니다.</summary>
+        private static void AppendMapRow(List<(string Text, ConsoleColor Color)> line, int y, long now)
         {
             int w = _grid.Width * 2;
             var chars  = new char[w];
@@ -447,19 +516,20 @@ namespace MazeEscape
                 colors[x * 2] = colors[x * 2 + 1] = color;
             }
 
-            // 재시작 대기 중에는 죽은 자리에 ** 표시
-            if (_frozenUntilMs > (long)_elapsed.Elapsed.TotalMilliseconds)
-                foreach (PlayerPos d in _deathMarks)
-                    if (d.Y == y) Put(chars, colors, d.X * 2, "**", ConsoleColor.Red);
+            // 출발점 표시
+            if (_startY == y && _grid[_startX, y] == Tile.Empty) Put(chars, colors, _startX * 2, "S ", ConsoleColor.DarkCyan);
 
-            // 상대 → 나 순서로 덮어써서 같은 칸이면 내가 보입니다
-            // 상대는 보간된 소수 좌표를 반 칸(글자 1개) 단위로 그립니다
-            (int pCol, int pRow) = _partnerDraw;
-            if (pRow == y) Put(chars, colors, pCol, "&&", ConsoleColor.Cyan);
-            // 예측 위치와 서버 위치가 다르면(보정 직전) 서버 위치를 흐리게 보여 줍니다
-            if ((_me.ServerX != _me.X || _me.ServerY != _me.Y) && _me.ServerY == y)
-                Put(chars, colors, _me.ServerX * 2, "()", ConsoleColor.DarkGreen);
-            if (_me.Y == y) Put(chars, colors, _me.X * 2, "@@", ConsoleColor.Green);
+            // 재시작 대기 중에는 부딪힌 자리에 ** 표시
+            if (_crashMark is { } m && m.Y == y && _frozenUntilMs > now)
+                Put(chars, colors, m.X * 2, "**", ConsoleColor.Red);
+
+            // 서버가 확인한 위치 (예측과 벌어졌을 때만)
+            if (_ghostPos is { } g && Row(g.Y) == y)
+                Put(chars, colors, Col(g.X), "()", ConsoleColor.DarkYellow);
+
+            // 캐릭터
+            if (Row(_drawPos.Y) == y)
+                Put(chars, colors, Col(_drawPos.X), "@@", now < _frozenUntilMs ? ConsoleColor.DarkGray : ConsoleColor.Green);
 
             int start = 0;
             for (int i = 1; i <= w; i++)
@@ -472,14 +542,8 @@ namespace MazeEscape
             }
         }
 
-        private static (int Col, int Row) _partnerDraw;
-
-        private static (int Col, int Row) PartnerDrawPos()
-        {
-            if (!_interpOn) return (_partnerX * 2, _partnerY);
-            (double px, double py) = _partnerView.Sample((long)_elapsed.Elapsed.TotalMilliseconds);
-            return ((int)Math.Round(px * 2, MidpointRounding.AwayFromZero), (int)Math.Round(py, MidpointRounding.AwayFromZero));
-        }
+        private static int Col(double x) => (int)Math.Round(x * 2, MidpointRounding.AwayFromZero);
+        private static int Row(double y) => (int)Math.Round(y, MidpointRounding.AwayFromZero);
 
         private static void Put(char[] chars, ConsoleColor[] colors, int col, string glyph, ConsoleColor color)
         {

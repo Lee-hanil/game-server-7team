@@ -79,31 +79,44 @@ namespace MazeEscape
                 { "teamScore",   m.TeamScore },
                 { "players", new BsonArray(m.Players.Select(p => new BsonDocument
                     {
-                        { "playerId", p.PlayerId }, { "nickname", p.Nickname },
-                        { "coins", p.Coins }, { "score", p.Score }, { "deaths", p.Deaths },
+                        { "playerId", p.PlayerId }, { "nickname", p.Nickname }, { "keys", p.Keys },
+                        { "coins", p.Coins }, { "score", p.Score }, { "deaths", p.Deaths }, { "turns", p.Turns },
                     })) },
-                { "spawns", new BsonArray(m.Log.Spawns.Select(s => new BsonDocument
+                // 시도마다 출발 위치
+                { "starts", new BsonArray(m.Log.Starts.Select(s => new BsonDocument
                     {
-                        { "attempt", s.Attempt }, { "playerId", s.PlayerId }, { "x", s.X }, { "y", s.Y },
+                        { "attempt", s.Attempt }, { "x", s.X }, { "y", s.Y },
                     })) },
+                // 이동 궤적 : 캐릭터가 한 칸 나아갈 때마다 (그때 방향과 방향을 정한 사람)
                 { "moves", new BsonArray(m.Log.Moves.Select(v => new BsonDocument
                     {
-                        { "t", v.T }, { "attempt", v.Attempt }, { "playerId", v.PlayerId }, { "x", v.X }, { "y", v.Y },
+                        { "t", v.T }, { "attempt", v.Attempt }, { "steeredBy", v.SteeredBy }, { "dir", v.Dir },
+                        { "x", v.X }, { "y", v.Y },
                     })) },
+                // 방향 입력 : 받아 준 것(OK)과 거부한 것(FOREIGN_KEY, TOO_FAST) — 치팅 의심 기록으로도 씁니다
+                { "inputs", new BsonArray(m.Log.Inputs.Select(i => new BsonDocument
+                    {
+                        { "t", i.T }, { "attempt", i.Attempt }, { "playerId", i.PlayerId }, { "seq", i.Seq },
+                        { "dir", i.Dir }, { "result", i.Result },
+                    })) },
+                // 코인 획득 (ERD 의 item_pickups 를 옮긴 것)
                 { "pickups", new BsonArray(m.Log.Pickups.Select(p => new BsonDocument
                     {
                         { "t", p.T }, { "attempt", p.Attempt }, { "playerId", p.PlayerId },
                         { "itemTypeId", p.ItemTypeId }, { "itemCode", p.ItemCode }, { "score", p.Score },
                         { "x", p.X }, { "y", p.Y }, { "pickedAt", p.PickedAt.ToUniversalTime() },
                     })) },
+                // 사망 위치 : 부딪힌 칸, 원인, 그때 방향을 정한 사람
                 { "deaths", new BsonArray(m.Log.Deaths.Select(d => new BsonDocument
                     {
-                        { "t", d.T }, { "attempt", d.Attempt }, { "playerId", d.PlayerId },
+                        { "t", d.T }, { "attempt", d.Attempt }, { "steeredBy", d.SteeredBy }, { "cause", d.Cause },
                         { "x", d.X }, { "y", d.Y }, { "diedAt", d.DiedAt.ToUniversalTime() },
                     })) },
                 { "summary", new BsonDocument
                     {
-                        { "moveCount", m.Log.Moves.Count }, { "pickupCount", m.Log.Pickups.Count }, { "deathCount", m.Log.Deaths.Count },
+                        { "moveCount", m.Log.Moves.Count }, { "inputCount", m.Log.Inputs.Count },
+                        { "rejectedInputs", m.Log.RejectedCount },
+                        { "pickupCount", m.Log.Pickups.Count }, { "deathCount", m.Log.Deaths.Count },
                     } },
             };
 
