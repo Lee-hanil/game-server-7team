@@ -22,7 +22,13 @@ namespace MazeEscape
         // ── 상대 ──
         private static int    _partnerId;
         private static string _partnerNick = "";
+        /// <summary>서버가 마지막으로 알려 준 상대 칸 (보간 전 원본)</summary>
         private static int    _partnerX, _partnerY;
+        /// <summary>상대는 100ms 전 서버 상태를 부드럽게 이어 그립니다 (Interpolation.cs)</summary>
+        private static readonly Interpolator _partnerView = new();
+        /// <summary>I 키로 보간을 끄면 받은 칸을 그대로 그립니다 (비교 시연용)</summary>
+        private static bool _interpOn = true;
+        private static double _tickMs = MazeRules.TICK_MS;
 
         /// <summary>최근 사건 몇 줄 (코인, 사망 등)</summary>
         private static readonly List<string> _events = new();
@@ -35,6 +41,7 @@ namespace MazeEscape
 
         // ── 서버 위치 동기화 ──
         private static long _lastStateTick = -1;
+        private static int  _stateReceived, _stateDroppedOld;
         private static int  _serverAck;
         private static long _lastCorrectionMs = -100000;
 
@@ -88,7 +95,7 @@ namespace MazeEscape
             foreach (PlayerPos p in d.Positions)
             {
                 if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);   // 확인 안 된 입력도 버립니다
-                else { _partnerX = p.X; _partnerY = p.Y; }
+                else { _partnerX = p.X; _partnerY = p.Y; _partnerView.Reset(p.X, p.Y, _tickMs, resetClock: false); }
             }
 
             _attempt = d.Attempt;
@@ -127,12 +134,18 @@ namespace MazeEscape
             _grid       = new MazeGrid(g.Rows);
             _attempt    = g.Attempt;
             _itemScores = g.ItemScores;
+            _tickMs     = g.TickMs > 0 ? g.TickMs : MazeRules.TICK_MS;
             _events.Clear();
+            _stateReceived = _stateDroppedOld = 0;
 
             foreach (PlayerPos p in g.Players)
             {
                 if (p.PlayerId == _myId) _me.Reset(_grid, p.X, p.Y);
-                else { _partnerId = p.PlayerId; _partnerNick = p.Nickname; _partnerX = p.X; _partnerY = p.Y; }
+                else
+                {
+                    _partnerId = p.PlayerId; _partnerNick = p.Nickname; _partnerX = p.X; _partnerY = p.Y;
+                    _partnerView.Reset(p.X, p.Y, _tickMs, resetClock: true);
+                }
             }
 
             _lastStateTick = -1;
@@ -174,6 +187,11 @@ namespace MazeEscape
 
                 case ConsoleKey.H:
                     SpeedHackTest();
+                    break;
+
+                case ConsoleKey.I:
+                    _interpOn = !_interpOn;
+                    AddEvent(_interpOn ? "[시연] 상대 보간 켬 (100ms 전 상태를 부드럽게)" : "[시연] 상대 보간 끔 (받은 칸 그대로)");
                     break;
 
                 case ConsoleKey.L:
@@ -247,8 +265,10 @@ namespace MazeEscape
             if (parts.Length < 2 || !long.TryParse(parts[1], out long tick)) return;
 
             // UDP 는 순서가 바뀔 수 있습니다. 이미 받은 틱보다 오래된 STATE 는 버립니다.
-            if (tick <= _lastStateTick) return;
+            if (tick <= _lastStateTick) { _stateDroppedOld++; return; }
             _lastStateTick = tick;
+            _stateReceived++;
+            long nowMs = (long)_elapsed.Elapsed.TotalMilliseconds;
 
             for (int i = 2; i < parts.Length; i++)
             {
@@ -262,7 +282,11 @@ namespace MazeEscape
                     _serverAck = ack;
                     if (_me.Reconcile(x, y, ack)) _lastCorrectionMs = (long)_elapsed.Elapsed.TotalMilliseconds;
                 }
-                else             { _partnerX = x; _partnerY = y; }
+                else if (id == _partnerId)
+                {
+                    _partnerX = x; _partnerY = y;
+                    _partnerView.Add(tick, x, y, nowMs);
+                }
             }
         }
 
@@ -335,6 +359,7 @@ namespace MazeEscape
                 ("$  코인 <> 보석    [] 종점",                ConsoleColor.DarkGray),
             };
 
+            _partnerDraw = PartnerDrawPos();   // 한 프레임 안에서는 같은 위치를 씁니다
             for (int y = 0; y < _grid.Height; y++)
             {
                 var line = f.NewLine();
@@ -352,7 +377,12 @@ namespace MazeEscape
             f.Line($"  [예측] 보낸 seq {_seq} · 서버 처리 seq {_serverAck} · 확인 대기 입력 {_me.PendingCount}개 · " +
                    $"보정 {_me.Corrections}회{(justCorrected ? "  ← 서버 위치로 되돌림" : "")}",
                    justCorrected ? ConsoleColor.Yellow : ConsoleColor.DarkGray);
-            f.Line($"  W A S D 이동   H 스피드핵 시연   L 인공 지연({_net.LagMs}ms)   Q 나가기", ConsoleColor.DarkGray);
+            f.Line(_interpOn
+                   ? $"  [보간] 상대 = {Interpolator.RENDER_DELAY_MS}ms 전 서버 상태 · 그리는 틱 {_partnerView.RenderTick:F1} / 받은 틱 {_partnerView.LatestTick}"
+                   : "  [보간 꺼짐] 상대를 받은 칸 그대로 그림",
+                   ConsoleColor.DarkGray);
+            f.Line($"  [UDP] STATE {_stateReceived}개 받음 · 순서가 늦어 버린 것 {_stateDroppedOld}개", ConsoleColor.DarkGray);
+            f.Line($"  W A S D 이동   H 스피드핵 시연   L 인공 지연({_net.LagMs}ms)   I 보간 {(_interpOn ? "끄기" : "켜기")}   Q 나가기", ConsoleColor.DarkGray);
         }
 
         private static string FrozenText()
@@ -389,7 +419,9 @@ namespace MazeEscape
                     if (d.Y == y) Put(chars, colors, d.X * 2, "**", ConsoleColor.Red);
 
             // 상대 → 나 순서로 덮어써서 같은 칸이면 내가 보입니다
-            if (_partnerY == y) Put(chars, colors, _partnerX * 2, "&&", ConsoleColor.Cyan);
+            // 상대는 보간된 소수 좌표를 반 칸(글자 1개) 단위로 그립니다
+            (int pCol, int pRow) = _partnerDraw;
+            if (pRow == y) Put(chars, colors, pCol, "&&", ConsoleColor.Cyan);
             // 예측 위치와 서버 위치가 다르면(보정 직전) 서버 위치를 흐리게 보여 줍니다
             if ((_me.ServerX != _me.X || _me.ServerY != _me.Y) && _me.ServerY == y)
                 Put(chars, colors, _me.ServerX * 2, "()", ConsoleColor.DarkGreen);
@@ -404,6 +436,15 @@ namespace MazeEscape
                     start = i;
                 }
             }
+        }
+
+        private static (int Col, int Row) _partnerDraw;
+
+        private static (int Col, int Row) PartnerDrawPos()
+        {
+            if (!_interpOn) return (_partnerX * 2, _partnerY);
+            (double px, double py) = _partnerView.Sample((long)_elapsed.Elapsed.TotalMilliseconds);
+            return ((int)Math.Round(px * 2, MidpointRounding.AwayFromZero), (int)Math.Round(py, MidpointRounding.AwayFromZero));
         }
 
         private static void Put(char[] chars, ConsoleColor[] colors, int col, string glyph, ConsoleColor color)
