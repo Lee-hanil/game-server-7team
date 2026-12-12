@@ -418,7 +418,13 @@ namespace MazeEscape
         private static void RenderRanking(Frame f)
         {
             Ranking? r = _ranking;
-            f.Line($"  [ 랭킹 - {r?.StageName} ]   (읽은 곳 : {r?.Source})", ConsoleColor.White);
+            string source = r?.Source switch
+            {
+                "redis" => "Redis Sorted Set",
+                "mysql" => "MySQL (Redis 연결 없음)",
+                _       => "DB 연결 없음",
+            };
+            f.Line($"  [ 랭킹 - {r?.StageName} TOP 10 ]   읽은 곳 : {source}", ConsoleColor.White);
             f.Line();
             RenderRankTable(f, r?.Entries ?? new List<RankEntry>(), highlightMatchId: 0);
             f.Line();

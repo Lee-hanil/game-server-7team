@@ -56,6 +56,8 @@ namespace MazeEscape
 
         // ── 결과 ──
         private static StageClear? _clear;
+        /// <summary>판 저장이 끝난 뒤 서버가 따로 보내 주는 순위 (저장 큐가 처리하므로 조금 늦게 옵니다)</summary>
+        private static ClearRank?  _clearRank;
         private static string _leftNick = "";
 
         static partial void HandleGameTcp(int type, JObject p)
@@ -68,6 +70,10 @@ namespace MazeEscape
                 case PacketType.PLAYER_ARRIVED: OnPlayerArrived(p.ToObject<PlayerArrived>()!); break;
                 case PacketType.STAGE_CLEAR:    OnStageClear(p.ToObject<StageClear>()!);       break;
                 case PacketType.PARTNER_LEFT:   OnPartnerLeft(p.ToObject<PartnerLeft>()!);     break;
+                case PacketType.CLEAR_RANK:
+                    ClearRank r = p.ToObject<ClearRank>()!;
+                    if (r.MatchId == _matchId) _clearRank = r;
+                    break;
             }
         }
 
@@ -155,6 +161,7 @@ namespace MazeEscape
             _frozenUntilMs = 0;
             _deathMarks = new();
             _clear = null;
+            _clearRank = null;
             _elapsed.Restart();
             AddEvent($"게임 시작! 상대 : {_partnerNick}");
             ChangeScene(Scene.InGame);
@@ -324,13 +331,39 @@ namespace MazeEscape
             f.Line("  엔터  로비로", ConsoleColor.DarkGray);
         }
 
-        static partial void RenderResultRankImpl(Frame f, StageClear c, ref bool done);
-
+        /// <summary>
+        /// [배운 내용 5] 결과 화면의 순위.
+        /// 서버는 판을 MySQL 에 트랜잭션으로 저장한 뒤 Redis Sorted Set 에 넣고 ZREVRANK 로 순위를 구해 CLEAR_RANK 로 보냅니다.
+        /// 저장은 백그라운드 저장 큐가 하므로 STAGE_CLEAR 보다 조금 늦게 도착합니다.
+        /// </summary>
         private static void RenderResultRank(Frame f, StageClear c)
         {
-            bool done = false;
-            RenderResultRankImpl(f, c, ref done);
-            if (!done) f.Line(c.Rank > 0 ? $"  이번 판 순위 : {c.Rank} 위" : "  순위 : (랭킹 저장 전)", ConsoleColor.Gray);
+            ClearRank? r = _clearRank;
+            if (r == null)
+            {
+                f.Line("  순위 계산 중... (서버 저장 큐가 MySQL 저장 → Redis 랭킹 갱신 중)", ConsoleColor.DarkGray);
+                return;
+            }
+
+            if (r.Rank > 0)
+            {
+                var line = f.NewLine();
+                line.Add(("  이번 판 순위  ", ConsoleColor.Gray));
+                line.Add(($"{r.Rank} 위", ConsoleColor.Yellow));
+                line.Add(($" / {r.TotalRanked} 팀", ConsoleColor.Gray));
+                if (r.Rank == 1) line.Add(("   ★ 스테이지 1위!", ConsoleColor.Yellow));
+            }
+            else f.Line("  순위 : 없음", ConsoleColor.Gray);
+
+            if (!r.Saved)        f.Line("  (DB 에 연결되지 않아 이번 기록은 저장되지 않았습니다)", ConsoleColor.Red);
+            if (r.Message != "") f.Line("  " + r.Message, ConsoleColor.DarkGray);
+
+            if (r.Top.Count > 0)
+            {
+                f.Line();
+                f.Line($"  [ {c.StageName} TOP {r.Top.Count} ]", ConsoleColor.White);
+                RenderRankTable(f, r.Top, highlightMatchId: r.MatchId);
+            }
         }
 
         private static void RenderPartnerLeft(Frame f)
