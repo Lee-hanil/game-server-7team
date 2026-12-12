@@ -45,7 +45,11 @@ namespace MazeEscape
         public List<PickupLog> Pickups { get; } = new();
         /// <summary>사망 위치</summary>
         public List<DeathLog>  Deaths  { get; } = new();
+        /// <summary>시도마다 출발 위치</summary>
+        public List<SpawnLog>  Spawns  { get; } = new();
     }
+
+    public record SpawnLog(int Attempt, int PlayerId, int X, int Y);
 
     public record MoveLog(long T, int Attempt, int PlayerId, int X, int Y);
     public record PickupLog(long T, int Attempt, int PlayerId, int ItemTypeId, string ItemCode, int Score, int X, int Y, DateTime PickedAt);

@@ -74,6 +74,12 @@ namespace MazeEscape
         /// <summary>사망 후 이 시각까지는 이동 입력을 받지 않습니다 (누가 죽었는지 보여주는 시간)</summary>
         public long FrozenUntilMs { get; private set; }
 
+        /// <summary>판 로그 (MongoDB 로 저장). 게임 중에는 메모리에만 쌓습니다.</summary>
+        private MatchLog _log = new();
+
+        /// <summary>판이 시작된 뒤 지난 ms (로그 시각)</summary>
+        private long T(long nowMs) => nowMs - StartedMs;
+
         /// <summary>이번 틱에 처리할 이동 입력 (도착한 순서 그대로)</summary>
         private readonly List<(PlayerState Player, int Seq, string Dir)> _inputs = new();
 
@@ -100,6 +106,7 @@ namespace MazeEscape
             foreach (ClientSession m in Members) Players.Add(new PlayerState(m) { LastRefill = nowMs });
 
             Grid = Stage.CreateGrid();
+            _log = new MatchLog();
             PlaceAtRandomSpawns();
 
             var start = new GameStart
@@ -194,6 +201,7 @@ namespace MazeEscape
             p.X = nx;
             p.Y = ny;
             udp.CountApplied();
+            _log.Moves.Add(new MoveLog(T(nowMs), Attempt, p.PlayerId, nx, ny));
 
             ResolveTile(p, nowMs);
         }
@@ -216,6 +224,7 @@ namespace MazeEscape
                 Grid[p.X, p.Y] = Tile.Empty;
                 p.Score += item.Score;
                 p.Coins++;
+                _log.Pickups.Add(new PickupLog(T(nowMs), Attempt, p.PlayerId, item.Id, item.Code, item.Score, p.X, p.Y, DateTime.Now));
 
                 Broadcast(new CoinPicked
                 {
@@ -247,7 +256,11 @@ namespace MazeEscape
             var deathPositions = dead.Select(p => new PlayerPos { PlayerId = p.PlayerId, Nickname = p.Nickname, X = p.X, Y = p.Y }).ToList();
 
             // 1. 죽은 사람 사망 횟수 +1 (동시에 죽으면 둘 다)
-            foreach (PlayerState p in dead) p.Deaths++;
+            foreach (PlayerState p in dead)
+            {
+                p.Deaths++;
+                _log.Deaths.Add(new DeathLog(T(nowMs), Attempt, p.PlayerId, p.X, p.Y, DateTime.Now));
+            }
 
             // 2. 시도 횟수 +1 (동시에 죽어도 한 번만)
             Attempt++;
@@ -318,6 +331,7 @@ namespace MazeEscape
             EndedAt     = DateTime.Now,
             ClearTimeMs = clearTimeMs,
             TeamScore   = Players.Sum(p => p.Score),
+            Log         = _log,
             Players     = Players.Select(p => new MatchPlayer
             {
                 PlayerId = p.PlayerId,
@@ -386,6 +400,7 @@ namespace MazeEscape
             {
                 Players[i].X = picks[i].X;
                 Players[i].Y = picks[i].Y;
+                _log.Spawns.Add(new SpawnLog(Attempt, Players[i].PlayerId, picks[i].X, picks[i].Y));
             }
         }
 

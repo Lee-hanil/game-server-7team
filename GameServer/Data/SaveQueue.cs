@@ -11,6 +11,7 @@ namespace MazeEscape
     {
         public static MySqlStore   MySql { get; } = new();
         public static RedisRanking Redis { get; } = new();
+        public static MongoLog     Mongo { get; } = new();
     }
 
     public abstract record SaveJob;
@@ -78,7 +79,6 @@ namespace MazeEscape
                         {
                             Interlocked.Increment(ref _failed);
                             Log.Error($"[저장 큐] {job.GetType().Name} 저장 실패 ({tries}번 시도) : {ex.Message}");
-                            if (job is MatchEndedJob m) NotifyRank(m.Record, saved: false, 0, 0, new List<RankEntry>(), "DB 저장에 실패했습니다");
                             break;
                         }
                         await Task.Delay(300 * tries);
@@ -105,18 +105,39 @@ namespace MazeEscape
             }
         }
 
+        /// <summary>
+        /// 판 하나 저장. 단계마다 따로 재시도해서, 예를 들어 MongoDB 가 실패해도
+        /// 이미 커밋된 MySQL 을 다시 넣다가 키가 겹치는 일이 없게 했습니다.
+        ///   1. MySQL  matches + match_results (트랜잭션)
+        ///   2. MongoDB 판 로그 (이동 궤적·코인 획득·사망 위치)
+        ///   3. Redis  랭킹 ZADD → 이번 판 순위를 두 명에게 CLEAR_RANK
+        /// </summary>
         private static async Task SaveMatchAsync(MatchRecord rec)
         {
-            if (!Db.MySql.Available)
+            bool mysqlSaved = false;
+
+            if (Db.MySql.Available)
             {
-                if (rec.Status == "CLEAR") NotifyRank(rec, saved: false, 0, 0, new List<RankEntry>(), "DB 에 연결되지 않아 기록을 저장하지 않았습니다");
-                return;
+                mysqlSaved = await TryAsync($"MySQL 판 #{rec.MatchId}", () => Db.MySql.SaveMatchAsync(rec));
+                if (mysqlSaved)
+                    Log.Good($"[저장 큐] MySQL 판 #{rec.MatchId} {rec.Status} 저장 (matches 1행 + match_results {rec.Players.Count}행, 트랜잭션)");
             }
 
-            await Db.MySql.SaveMatchAsync(rec);
-            Log.Good($"[저장 큐] MySQL 판 #{rec.MatchId} {rec.Status} 저장 (matches 1행 + match_results {rec.Players.Count}행, 트랜잭션)");
+            if (Db.Mongo.Available)
+            {
+                if (await TryAsync($"MongoDB 판 로그 #{rec.MatchId}", () => Db.Mongo.SaveAsync(rec)))
+                    Log.Good($"[저장 큐] MongoDB {MongoLog.COLLECTION} 판 #{rec.MatchId} (이동 {rec.Log.Moves.Count}, " +
+                             $"코인 {rec.Log.Pickups.Count}, 사망 {rec.Log.Deaths.Count})");
+            }
 
             if (rec.Status != "CLEAR") return;
+
+            if (!mysqlSaved)
+            {
+                NotifyRank(rec, saved: false, 0, 0, new List<RankEntry>(),
+                           Db.MySql.Available ? "DB 저장에 실패했습니다" : "DB 에 연결되지 않아 기록을 저장하지 않았습니다");
+                return;
+            }
 
             // ── Redis 랭킹 갱신 (클리어한 판만) ──
             var entry = new RankEntry
@@ -143,8 +164,38 @@ namespace MazeEscape
             }
 
             // Redis 가 없으면 MySQL v_rankings 로 순위를 구합니다 (다음 서버 시작 때 Redis 를 다시 채움)
-            var (r2, t2) = await Db.MySql.RankOfAsync(rec.StageId, rec.TeamScore, rec.ClearTimeMs ?? 0, rec.Attempts, rec.MatchId);
-            NotifyRank(rec, saved: true, r2, t2, await Db.MySql.TopAsync(rec.StageId, 10), "Redis 없이 MySQL 로 계산한 순위");
+            try
+            {
+                var (r2, t2) = await Db.MySql.RankOfAsync(rec.StageId, rec.TeamScore, rec.ClearTimeMs ?? 0, rec.Attempts, rec.MatchId);
+                NotifyRank(rec, saved: true, r2, t2, await Db.MySql.TopAsync(rec.StageId, 10), "Redis 없이 MySQL 로 계산한 순위");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"[저장 큐] 순위 조회 실패 : {ex.Message}");
+                NotifyRank(rec, saved: true, 0, 0, new List<RankEntry>(), "저장은 했지만 순위를 구하지 못했습니다");
+            }
+        }
+
+        private static async Task<bool> TryAsync(string what, Func<Task> action)
+        {
+            for (int tries = 1; ; tries++)
+            {
+                try
+                {
+                    await action();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    if (tries >= MAX_TRIES)
+                    {
+                        Interlocked.Increment(ref _failed);
+                        Log.Error($"[저장 큐] {what} 저장 실패 ({tries}번 시도) : {ex.Message}");
+                        return false;
+                    }
+                    await Task.Delay(300 * tries);
+                }
+            }
         }
 
         /// <summary>저장이 끝난 뒤 이번 판 순위를 두 명에게 알려 줍니다 (CLEAR_RANK)</summary>

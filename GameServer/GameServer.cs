@@ -54,6 +54,7 @@ namespace MazeEscape
             DbSettings settings = DbSettings.Load();
             await Db.MySql.InitAsync(settings);
             await Db.Redis.InitAsync(settings.Redis);
+            await Db.Mongo.InitAsync(settings.Mongo);
             if (Db.MySql.Available && Db.Redis.Available)
                 await Db.Redis.RebuildAsync(StageCatalog.All.Select(s => s.Id), await Db.MySql.AllClearsAsync());
             SaveQueue.Start();
