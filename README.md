@@ -4,21 +4,26 @@
 
 - GitHub : https://github.com/Lee-hanil/game-server-7team (작업 브랜치 `final`, 기반 코드 `ticket-099` 브랜치)
 - 기획서·ERD·화면 흐름 : [docs/GAME_PLAN.md](docs/GAME_PLAN.md), [docs/images/](docs/images/)
+- 게임 이름 : **MazeEscape (미로 탈출)**
 - 솔루션 : [MazeEscape.sln](MazeEscape.sln) — `GameServer`(서버) + `MazeClient`(콘솔 클라이언트, 중간과제 TestClient 를 고친 것)
 - 이 작업에 쓴 프롬프트 기록 : [prompts.md](prompts.md)
 
 ## 게임 규칙 (요약)
 
+**두 사람이 캐릭터 하나를 같이 조종하는 협동 미로 탈출**입니다.
+
 1. 닉네임 입력 (1회성, 2~12자, 접속 중 중복 불가)
-2. 로비에서 **방 만들기**(스테이지 선택 → 6자리 입장 코드) 또는 **코드로 입장**
-3. 2명이 모이면 바로 시작. 두 사람은 서로 다른 출발점에서 시작합니다.
-4. `W A S D`(또는 방향키)로 한 칸씩 이동. 벽은 못 지나갑니다.
-5. 장애물 `XX` 에 한 명이라도 닿으면 **둘 다** 새 출발점에서 다시 시작 (코인·점수 초기화, 시도 +1, 1초 대기)
-6. 코인 `$` 10점, 보석 `<>` 50점 (점수는 `item_types` 테이블 값)
-7. 먼저 종점 `[]` 에 도착한 사람은 기다리고, **둘 다 도착하면 클리어** → 결과 화면에 이번 판 순위와 TOP 10
+2. 로비에서 **방 만들기**(스테이지 선택 → 6자리 입장 코드) 또는 **코드로 입장**. 2명이 모이면 바로 시작합니다.
+3. **키 분담** : 방장은 `W`·`S`(위·아래), 들어온 사람은 `A`·`D`(왼쪽·오른쪽)만 쓸 수 있습니다. 방향키도 됩니다.
+4. 아무 방향키를 누르면 출발하고, 캐릭터는 **멈추지 않고** 스테이지마다 정해진 간격(0.25초 / 0.2초 / 0.16초)으로 한 칸씩 나아갑니다. 키는 방향만 바꿉니다.
+   그래서 위·아래로 꺾을 때는 방장이, 좌·우로 꺾을 때는 들어온 사람이 제때 눌러 줘야 합니다.
+5. 벽 `##` 이나 장애물 `XX` 에 **부딪히면 둘 다 처음부터** (코인·점수 초기화, 시도 +1, 1초 대기)
+6. 코인 `$` 10점, 보석 `<>` 50점 (점수는 `item_types` 테이블 값). 점수는 그 순간 방향을 정하고 있던 사람 몫으로 기록되고, 팀 점수는 둘의 합입니다.
+7. 종점 `[]` 에 닿으면 **클리어** → 결과 화면에 이번 판 순위와 TOP 10
 8. 게임 중 한 명이 나가면 판은 "중간 이탈(ABANDON)" 로 끝나고 남은 사람은 로비로 돌아갑니다.
 
-이동·충돌·코인·사망·도착·클리어 판정은 **모두 서버**가 합니다. 클라이언트는 입력을 보내고 결과를 그릴 뿐입니다.
+이동·부딪힘·코인·클리어 판정과 이동 속도는 **모두 서버**가 정합니다. 클라이언트는 방향 입력을 보내고 결과를 그릴 뿐입니다.
+(기획서 : [docs/GAME_PLAN.md](docs/GAME_PLAN.md))
 
 ## 준비물
 
@@ -37,9 +42,10 @@
 ## DB
 
 - DB 이름 : **`maze_escape`** (MySQL, MongoDB 둘 다 같은 이름)
-- SQL 위치 : [sql/schema.sql](sql/schema.sql) (테이블·뷰), [sql/seed.sql](sql/seed.sql) (아이템 종류 + **스테이지 3개 맵 데이터**)
+- SQL 위치 : [sql/schema.sql](sql/schema.sql) (테이블·뷰), [sql/seed.sql](sql/seed.sql) (아이템 종류 + **스테이지 3개 맵 데이터와 한 칸 이동 간격**)
 - MySQL 테이블 : `stages`, `item_types`, `players`, `matches`, `match_results`, 뷰 `v_rankings`
-- ERD 와 다른 점 : ERD 의 `item_pickups` 는 공지대로 **MongoDB `match_logs`** 로 옮겼습니다 (이동 궤적·코인 획득·사망 위치를 판 하나당 문서 하나로).
+- ERD 와 다른 점 : ERD 의 `item_pickups` 는 공지대로 **MongoDB `match_logs`** 로 옮겼습니다 (이동 궤적·방향 입력·코인 획득·사망 위치를 판 하나당 문서 하나로).
+  공동 조작 규칙에 맞게 `stages.step_ms`(한 칸 이동 간격), `match_results.control_keys`(맡은 키), `match_results.turns_count`(방향 전환 횟수) 를 더했습니다.
 - Redis 키 : `maze:rank:stage:{stageId}` (Sorted Set, member = matchId), `maze:match:{matchId}` (Hash, 표시용 정보)
 
 ### 접속 정보 — `GameServer/dbsettings.json`
@@ -57,7 +63,8 @@ GitHub 에는 [GameServer/dbsettings.example.json](GameServer/dbsettings.example
   ```bash
   mysql -u root -p maze_escape < sql/seed.sql
   ```
-  (schema.sql 은 `DROP` 후 다시 만들기 때문에 기존 기록이 지워집니다.)
+  (schema.sql 은 `DROP` 후 다시 만들기 때문에 기존 기록이 지워집니다.
+  예전 버전 스키마(`step_ms` 열이 없는 것)가 있으면 서버가 알아보고 다시 만듭니다.)
 
 ## 실행 순서
 
@@ -84,13 +91,15 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 키 | 동작 |
 |---|---|
-| `W A S D` / 방향키 | 한 칸 이동 (클라는 120ms 에 한 칸만 보냄) |
-| `H` | **스피드핵 시연** — 이동 입력 10개를 한 번에 보냄. 서버가 2칸만 받아 주고 나머지는 거부, 서버 콘솔에 `[치팅 의심]` |
-| `L` | **인공 지연** 0 → 100 → 200ms (UDP 왕복). 지연이 있어도 내 캐릭터는 예측으로 바로 움직임 |
-| `I` | 상대 **보간 끄기/켜기** — 끄면 상대가 칸 단위로 툭툭 끊겨 움직이는 것을 비교할 수 있음 |
+| 내 키 (`W`·`S` 또는 `A`·`D`, 방향키도 됨) | 캐릭터 방향 바꾸기 (처음 누르면 출발). 상대 키를 누르면 "상대 담당" 안내만 나오고 보내지 않음 |
+| `H` | **핵 시연** — 조작된 클라이언트처럼 **상대 키로** 방향 입력 10개를 한 번에 보냄. 서버가 남의 키·너무 빠른 입력을 거부하고 서버 콘솔에 `[치팅 의심]`, 내 화면은 서버 위치로 되돌아감 |
+| `L` | **인공 지연** 0 → 100 → 200ms (UDP 왕복). 지연이 있어도 내 입력은 예측으로 바로 보임 |
+| `P` | **예측 끄기/켜기** — 끄면 내가 꺾은 것이 왕복 지연만큼 늦게 보이는 것을 비교할 수 있음 |
+| `I` | **보간 끄기/켜기** — 끄면 서버 위치가 칸 단위로 툭툭 끊겨 보임 |
 | `Q` / `Esc` | 게임에서 나가기 (상대에게 PARTNER_LEFT) |
 
-화면 아래 `[예측]`, `[보간]`, `[UDP]` 줄에 보낸 seq / 서버가 처리한 seq / 확인 대기 입력 / 보정 횟수 / 렌더 틱 / 늦게 와서 버린 STATE 수가 나옵니다.
+화면 아래 `[예측]`, `[보간]`, `[UDP]` 줄에 보낸 seq / 서버가 처리한 seq / 확인 대기 입력 / 보정 횟수 / 그리는 틱 / 늦게 와서 버린 STATE 수가 나옵니다.
+예측 위치와 서버가 확인한 위치가 한 칸 이상 벌어지면 서버 위치가 `()` 로 같이 보입니다.
 
 ## 배운 내용 1~6 이 들어간 곳
 
@@ -111,30 +120,33 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 | 내용 | 위치 |
 |---|---|
 | UDP 소켓, `HELLO|id|token` 으로 주소 등록 (TCP 로그인 때 받은 토큰 확인) | [GameServer/Network/UdpServer.cs](GameServer/Network/UdpServer.cs) `HandleHello()` (134행) |
-| `MOVE|id|seq|dir` 받기, 등록된 주소가 아니면 버림(사칭 방지) | 같은 파일 `HandleMove()` (110행) |
-| 매 틱 `STATE|tick|id,x,y,ack|...` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (380행) |
-| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (190행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` |
-| **상대 위치 스냅샷 보간** — 100ms 전 서버 시각을 그리고, 칸과 칸 사이를 이동 시간(100ms)에 걸쳐 선형 보간, 재시작 순간이동은 보간 안 함 | [MazeClient/Interpolation.cs](MazeClient/Interpolation.cs) `Interpolator.Add()` / `Sample()` |
+| `MOVE|id|seq|dir` (방향 입력) 받기, 등록된 주소가 아니면 버림(사칭 방지) | 같은 파일 `HandleMove()` (110행) |
+| 매 틱 `STATE|tick|x,y,방향,이동중,다음칸틱,칸당틱,방향정한사람|id,ack|id,ack` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (438행) |
+| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (190행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` (283행) |
+| **서버 시계 추정** — 받은 틱과 도착 시각으로 "지금 서버 틱" 을 부드럽게 추정 | [MazeClient/Interpolation.cs](MazeClient/Interpolation.cs) `ServerClock.OnTick()` (28행), `Now()` (42행) |
+| **스냅샷 보간** — 100ms 전 서버 시각의 위치를 그리고, 칸과 칸 사이를 한 칸 이동 시간에 걸쳐 선형 보간, 재시작 순간이동은 보간 안 함 | 같은 파일 `Interpolator.Add()` (85행), `Sample()` (96행) |
 
 ### 3. 서버 권위 · 틱 루프 · 치팅 방어 · 클라 예측
 
 | 내용 | 위치 |
 |---|---|
 | 게임 상태를 바꾸는 스레드는 **틱 루프 하나뿐** (33ms 고정 간격, 다른 스레드는 `Post()` 로 일을 넘김) | [GameServer/Game/GameLoop.cs](GameServer/Game/GameLoop.cs) `Run()` (51행), `RunOneTick()` (83행) |
-| 틱마다 입력 처리 → 사망이면 재시작 → 둘 다 도착이면 클리어 → STATE 전송 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Tick()` (145행) |
-| 서버 판정 : 벽 → 장애물 → 코인 → 종점 순서 | 같은 파일 `ProcessMove()` (164행), `ResolveTile()` (210행), `Restart()` (253행), [Shared/MazeRules.cs](Shared/MazeRules.cs) `TryStep()` |
-| **이동 속도 제한** — 토큰 버킷 (100ms 에 1칸, 최대 2칸 몰아서), 넘치면 거부 + `[치팅 의심]` 로그 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 178~196행, 상수는 [Shared/MazeRules.cs](Shared/MazeRules.cs) `MOVE_INTERVAL_MS`, `MOVE_BURST` |
-| 중복·순서 뒤바뀐 seq 버림, 재시작 대기·도착 후 입력 무시 | 같은 파일 `ProcessMove()` |
-| **클라 예측 + 서버 재조정** — 보내자마자 내 화면에서 움직이고, STATE 의 ack 까지 확인된 입력은 지우고 남은 입력을 서버 위치 위에 다시 적용 | [MazeClient/Prediction.cs](MazeClient/Prediction.cs) `ApplyLocal()`, `Reconcile()` |
+| 틱마다 방향 입력 처리 → 정해진 틱이면 한 칸 전진 → 부딪혔으면 재시작 / 종점이면 클리어 → STATE 전송 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Tick()` (166행) |
+| **이동 속도는 서버가 정함** — 클라는 방향만 보내고, 한 칸 간격(`stages.step_ms`)은 서버 틱으로 셈 | 같은 파일 `StepCharacter()` (252행), [Shared/MazeRules.cs](Shared/MazeRules.cs) `StepTicks()` (62행), `TryStep()` (87행) |
+| 서버 판정 : 벽·맵 밖 → 장애물 → 코인 → 종점, 부딪히면 둘 다 재시작 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `StepCharacter()`, `Restart()` (303행) |
+| **치팅 방어 1 : 남의 키 거부** — 맡은 키가 아닌 방향은 `FOREIGN_KEY` 로 거부 | 같은 파일 `ProcessInput()` (186행, 205행) |
+| **치팅 방어 2 : 입력 속도 제한** — 토큰 버킷 (100ms 에 1번, 최대 3번 몰아서), 넘치면 `TOO_FAST` 로 거부 + `[치팅 의심]` 로그 | 같은 파일 210~219행, `Reject()` (235행), 상수는 [Shared/MazeRules.cs](Shared/MazeRules.cs) `INPUT_INTERVAL_MS`, `INPUT_BURST` |
+| 중복·순서 뒤바뀐 seq 버림, 재시작 대기 중 입력 무시 | 같은 파일 `ProcessInput()` |
+| **클라 예측 + 서버 재조정** — 마지막 서버 상태에서 ack 안 된 내 입력을 보낸 틱에 적용하고 지금 틱까지 한 칸씩 진행해서 그림. 새 STATE 가 오면 예측이 틀렸던 칸을 "보정" 으로 세고, ack 된 입력을 지운 뒤 다시 계산 | [MazeClient/Prediction.cs](MazeClient/Prediction.cs) `AddLocal()`, `OnServerState()` (65행), `Predict()` (82행), `Simulate()` (97행) |
 
 ### 4. MySQL · 판 종료 시 트랜잭션 저장 · 저장 큐
 
 | 내용 | 위치 |
 |---|---|
 | 스키마 / 시드(맵 데이터) | [sql/schema.sql](sql/schema.sql), [sql/seed.sql](sql/seed.sql) |
-| 시작 시 DB 없으면 자동 생성, `stages`·`item_types` 를 메모리로 로드 | [GameServer/Data/MySqlStore.cs](GameServer/Data/MySqlStore.cs) `InitAsync()` (51행), `EnsureSchemaAsync()` (137행), `LoadStagesAsync()` (177행) |
-| 접속 기록 (`players` 의 joined_at / left_at) | 같은 파일 `InsertPlayerAsync()` (224행), `MarkPlayerLeftAsync()` (236행) |
-| **판 종료 시 트랜잭션** — `matches` 1행 + `match_results` 2행을 한 트랜잭션으로, 실패하면 Rollback | 같은 파일 `SaveMatchAsync()` (251행, BeginTransaction 254 / Commit 287 / Rollback 291) |
+| 시작 시 DB 없으면 자동 생성, `stages`·`item_types` 를 메모리로 로드 | [GameServer/Data/MySqlStore.cs](GameServer/Data/MySqlStore.cs) `InitAsync()` (51행), `EnsureSchemaAsync()` (137행), `LoadStagesAsync()` (190행) |
+| 접속 기록 (`players` 의 joined_at / left_at) | 같은 파일 `InsertPlayerAsync()` (237행), `MarkPlayerLeftAsync()` (249행) |
+| **판 종료 시 트랜잭션** — `matches` 1행 + `match_results` 2행을 한 트랜잭션으로, 실패하면 Rollback | 같은 파일 `SaveMatchAsync()` (264행, BeginTransaction 267 / Commit 302 / Rollback 306) |
 | **저장 큐** — 틱 루프는 `Enqueue` 만 하고 끝, 백그라운드 작업 하나가 순서대로 저장 (실패 시 3번 재시도, 종료 시 남은 작업 비우기) | [GameServer/Data/SaveQueue.cs](GameServer/Data/SaveQueue.cs) `Enqueue()`, `RunAsync()` (64행), `SaveMatchAsync()` (115행), `FlushAsync()` (58행) |
 | 판 기록을 만드는 곳 (클리어 / 중간 이탈) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Clear()`, `Abandon()` → `SaveQueue.Enqueue(new MatchEndedJob(...))` |
 
@@ -153,7 +165,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 내용 | 위치 |
 |---|---|
-| 판 진행 중 로그 쌓기 — 이동 (`moves`), 출발점 (`spawns`), 코인·보석 획득 (`pickups`), 사망 위치 (`deaths`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 204행 / 227행 / 262행, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
+| 판 진행 중 로그 쌓기 — 이동 궤적 (`moves`, 그 칸으로 갈 때 방향을 정한 사람 포함), 출발 (`starts`), 코인·보석 획득 (`pickups`), 부딪힌 위치·원인 (`deaths`), 방향 입력과 거부 결과 (`inputs`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 264행 / 282행 / 311행 / 464행, `ProcessInput()`, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
 | 판 하나 = 문서 하나 (`match_logs`, `_id` = matchId) 로 저장 (저장 큐에서 MySQL 다음에) | [GameServer/Data/MongoLog.cs](GameServer/Data/MongoLog.cs) `SaveAsync()` (64행) |
 | 인덱스 (스테이지+종료 시각, 플레이어) | 같은 파일 `InitAsync()` (32행) |
 
@@ -161,7 +173,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 ```js
 use maze_escape
-db.match_logs.find({}, { status: 1, attempts: 1, "pickups": 1, "deaths": 1 }).sort({ _id: -1 }).limit(1)
+db.match_logs.find({}, { status: 1, attempts: 1, pickups: 1, deaths: 1, summary: 1 }).sort({ _id: -1 }).limit(1)
 ```
 
 ## 폴더 구조
@@ -179,7 +191,7 @@ MazeClient/            콘솔 클라이언트
   Program.cs           로비·대기실·랭킹 화면
   InGame.cs            게임 화면·결과 화면
   Prediction.cs        클라 예측
-  Interpolation.cs     상대 보간
+  Interpolation.cs     서버 시계 추정 + 보간
 Shared/                서버·클라 공용 (포트, 패킷, 게임 규칙 상수)
 sql/                   schema.sql, seed.sql
 docs/                  기획서, ERD, 화면 흐름
