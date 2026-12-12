@@ -112,6 +112,15 @@ namespace MazeEscape
             Room? room = s.Room;
             if (room == null) return;
 
+            // 게임 중에 나가면 판을 중간 이탈로 끝내고 남은 사람에게 알립니다
+            if (room.State == RoomState.Playing)
+            {
+                room.Abandon(s, GameServer.Instance.Loop.NowMs);
+                foreach (ClientSession m in room.Members) m.Room = null;
+                Remove(room);
+                return;
+            }
+
             room.Members.Remove(s);
             s.Room = null;
 

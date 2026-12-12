@@ -291,6 +291,19 @@ namespace MazeEscape
         }
 
         // ═══════════════════════════════════════
+        // 게임 중 이탈 — 판 종료 (ABANDON, 랭킹에 안 들어감)
+        // ═══════════════════════════════════════
+        public void Abandon(ClientSession leaver, long nowMs)
+        {
+            State = RoomState.Ended;
+
+            foreach (ClientSession m in Members)
+                if (m != leaver) m.Send(new PartnerLeft { Nickname = leaver.Nickname });
+
+            Log.Warn($"[게임] {Code} 판 #{MatchId} 중간 이탈 - {leaver.Tag} 가 나감 (시도 {Attempt}, {nowMs - StartedMs}ms)");
+        }
+
+        // ═══════════════════════════════════════
         // 클리어
         // ═══════════════════════════════════════
         private void Clear(long nowMs)
