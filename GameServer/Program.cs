@@ -1,7 +1,7 @@
 using System;
 using System.Threading.Tasks;
 
-namespace BattleArena
+namespace MazeEscape
 {
     public static class Program
     {
@@ -10,16 +10,15 @@ namespace BattleArena
             Console.OutputEncoding = System.Text.Encoding.UTF8;
 
             Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("╔══════════════════════════════════════════╗");
-            Console.WriteLine("║   배틀아레나 서버  (외주 납품본 v0.9)      ║");
-            Console.WriteLine("║   TICKET-099  인수 검토 대상               ║");
-            Console.WriteLine("╚══════════════════════════════════════════╝");
+            Console.WriteLine("==============================================");
+            Console.WriteLine("   7team 2인 협동 미로 탈출 - 게임 서버");
+            Console.WriteLine("==============================================");
             Console.ResetColor();
             Console.WriteLine();
 
             StudentConfig.Verify();
 
-            GameServer server = new GameServer();
+            var server = new GameServer();
 
             try
             {
@@ -31,8 +30,8 @@ namespace BattleArena
                 Console.WriteLine($"[서버 종료] {ex.GetType().Name} : {ex.Message}");
                 Console.ResetColor();
                 Console.WriteLine();
-                Console.WriteLine("아무 키나 누르면 창이 닫힙니다.");
-                Console.ReadKey();
+                Console.WriteLine("엔터를 누르면 창이 닫힙니다.");
+                Console.ReadLine();
             }
         }
     }

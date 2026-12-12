@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- .NET 8 런타임이 없고 더 새 버전만 있는 PC 에서도 실행되게 합니다 -->
+    <RollForward>Major</RollForward>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>MazeEscape</RootNamespace>
+    <AssemblyName>MazeClient</AssemblyName>
+  </PropertyGroup>
+
+  <!-- 학번 설정 · 통신 규약 · 이동 규칙을 서버와 같이 씁니다 (클라 예측이 서버와 같은 규칙으로 움직임) -->
+  <ItemGroup>
+    <Compile Include="..\Shared\*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MazeEscape
+{
+    /// <summary>
+    /// ═══════════════════════════════════════════════
+    ///  게임 서버 본체
+    ///
+    ///  TCP  닉네임 · 방 · 게임 이벤트 (코인/사망/도착/클리어)
+    ///  UDP  이동 입력 · 위치 동기화
+    ///  게임 루프 스레드 하나가 모든 방의 판정을 합니다.
+    /// ═══════════════════════════════════════════════
+    /// </summary>
+    public class GameServer
+    {
+        public static GameServer Instance { get; private set; } = null!;
+
+        public GameLoop  Loop { get; } = new GameLoop();
+        public UdpServer Udp  { get; } = new UdpServer();
+
+        private Socket? _listenSocket;
+        private readonly Stopwatch _uptime = new();
+
+        /// <summary>TCP 연결 전체 (닉네임 전 포함)</summary>
+        private readonly ConcurrentDictionary<int, ClientSession> _connections = new();
+
+        /// <summary>닉네임 등록을 마친 사람 (playerId → 세션)</summary>
+        private readonly ConcurrentDictionary<int, ClientSession> _players = new();
+
+        public GameServer()
+        {
+            Instance = this;
+        }
+
+        // ═══════════════════════════════════════
+        // 시작
+        // ═══════════════════════════════════════
+        public async Task StartAsync()
+        {
+            _uptime.Start();
+
+            StageCatalog.LoadBuiltIn();
+
+            Loop.Start();
+            _ = Udp.StartAsync();
+
+            _listenSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            _listenSocket.Bind(new IPEndPoint(IPAddress.Any, StudentConfig.TcpPort));
+            _listenSocket.Listen(512);
+
+            Log.Good($"[TCP] 포트 {StudentConfig.TcpPort} 에서 접속을 기다립니다");
+
+            _ = StatsLoopAsync();
+
+            while (true)
+            {
+                Socket clientSocket = await _listenSocket.AcceptAsync();
+                clientSocket.NoDelay = true;
+
+                var session = new ClientSession(clientSocket);
+                _connections.TryAdd(session.ConnId, session);
+                Log.Info($"[접속] {session.Tag} {session.RemoteIp}");
+
+                _ = session.RunAsync();
+            }
+        }
+
+        // ═══════════════════════════════════════
+        // 세션 관리
+        // ═══════════════════════════════════════
+        public void RegisterPlayer(ClientSession session) => _players[session.PlayerId] = session;
+
+        public ClientSession? FindPlayer(int playerId)
+        {
+            _players.TryGetValue(playerId, out ClientSession? s);
+            return s;
+        }
+
+        public void OnDisconnected(ClientSession session)
+        {
+            _connections.TryRemove(session.ConnId, out _);
+
+            if (session.IsLoggedIn)
+            {
+                _players.TryRemove(session.PlayerId, out _);
+                NicknameRegistry.Release(session.Nickname, session);
+
+                // 방·게임 상태는 게임 루프만 바꿉니다. 나간 처리를 루프에 맡깁니다.
+                Loop.Post(() => RoomManager.Leave(session, disconnected: true));
+            }
+
+            Log.Info($"[종료] {session.Tag}");
+        }
+
+        // ═══════════════════════════════════════
+        // 5초마다 상태 출력
+        // ═══════════════════════════════════════
+        private async Task StatsLoopAsync()
+        {
+            while (true)
+            {
+                await Task.Delay(5000);
+
+                Log.Info(
+                    $"[통계 {StudentConfig.STUDENT_ID}] t={_uptime.Elapsed.TotalSeconds,5:F0}s | " +
+                    $"접속 {_connections.Count,3} | 닉네임 {_players.Count,3} | 방 {RoomManager.RoomCount,3} | " +
+                    $"틱 {Loop.TicksPerSecond,4:F1}/s");
+            }
+        }
+    }
+}

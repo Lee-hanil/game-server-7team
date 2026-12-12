@@ -1,15 +1,15 @@
 using System;
 
-namespace BattleArena
+namespace MazeEscape
 {
     /// <summary>
     /// ═══════════════════════════════════════════════
     ///  과제 설정 — 가장 먼저 여기를 수정하세요
     ///
-    ///  이 파일은 세 프로젝트가 공유합니다.
-    ///  (OutsourcedServer / TestClient / LoadTester)
+    ///  이 파일은 두 프로젝트가 공유합니다.
+    ///  (GameServer / MazeClient)
     ///
-    ///  한 번만 고치면 세 곳에 모두 반영됩니다.
+    ///  한 번만 고치면 두 곳에 모두 반영됩니다.
     /// ═══════════════════════════════════════════════
     /// </summary>
     public static class StudentConfig
