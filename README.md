@@ -43,12 +43,13 @@
 
 ## DB
 
-- DB 이름 : **`maze_escape`** (MySQL, MongoDB 둘 다 같은 이름)
+- DB 이름 : **`maze_escape_22220677`** (MySQL, MongoDB 둘 다 같은 이름)
+  같은 팀원이 같은 게임을 따로 제출해 한 PC 에서 점검해도 DB·Redis 키가 겹치지 않도록 학번을 붙였습니다.
 - SQL 위치 : [sql/schema.sql](sql/schema.sql) (테이블·뷰), [sql/seed.sql](sql/seed.sql) (아이템 종류 + **스테이지 3개 맵 데이터와 한 칸 이동 간격**)
 - MySQL 테이블 : `stages`, `item_types`, `players`, `matches`, `match_results`, 뷰 `v_rankings`
 - ERD 와 다른 점 : ERD 의 `item_pickups` 는 공지대로 **MongoDB `match_logs`** 로 옮겼습니다 (이동 궤적·방향 입력·코인 획득·사망 위치를 판 하나당 문서 하나로).
   공동 조작 규칙에 맞게 `stages.step_ms`(한 칸 이동 간격), `match_results.control_keys`(맡은 키), `match_results.turns_count`(방향 전환 횟수) 를 더했습니다.
-- Redis 키 : `maze:rank:stage:{stageId}` (Sorted Set, member = matchId), `maze:match:{matchId}` (Hash, 표시용 정보)
+- Redis 키 : `maze:22220677:rank:stage:{stageId}` (Sorted Set, member = matchId), `maze:22220677:match:{matchId}` (Hash, 표시용 정보)
 
 ### 접속 정보 — `GameServer/dbsettings.json`
 
@@ -58,12 +59,12 @@ GitHub 에는 [GameServer/dbsettings.example.json](GameServer/dbsettings.example
 - **아무것도 안 해도 됩니다.** 서버를 처음 켜면 example 을 복사해 `GameServer/dbsettings.json` 을 만들고 (`root`, 비밀번호 없음),
   MySQL 로그인이 실패하면 콘솔에서 **비밀번호를 물어본 뒤 그 파일에 저장**합니다 (최대 3번, 엔터만 누르면 DB 없이 실행).
 - 직접 넣고 싶으면 `dbsettings.example.json` 을 같은 폴더에 `dbsettings.json` 으로 복사하고 `MySql.User` / `MySql.Password` 를 고치면 됩니다.
-- `maze_escape` DB 가 없으면 서버가 **schema.sql → seed.sql 을 자동으로 실행**합니다. 손으로 만들려면:
+- `maze_escape_22220677` DB 가 없으면 서버가 **schema.sql → seed.sql 을 자동으로 실행**합니다. 손으로 만들려면:
   ```bash
   mysql -u root -p < sql/schema.sql
   ```
   ```bash
-  mysql -u root -p maze_escape < sql/seed.sql
+  mysql -u root -p maze_escape_22220677 < sql/seed.sql
   ```
   (schema.sql 은 `DROP` 후 다시 만들기 때문에 기존 기록이 지워집니다.
   예전 버전 스키마(`step_ms` 열이 없는 것)가 있으면 서버가 알아보고 다시 만듭니다.)
@@ -81,7 +82,8 @@ GitHub 에는 [GameServer/dbsettings.example.json](GameServer/dbsettings.example
    ```bash
    dotnet run --project MazeClient
    ```
-   다른 PC 의 서버에 붙으려면 `dotnet run --project MazeClient -- 192.168.0.10` 처럼 IP 를 줍니다 (기본 127.0.0.1).
+   다른 PC 의 서버에 붙으려면 `dotnet run --project MazeClient -- 192.168.0.10` 처럼 IP 나 컴퓨터 이름을 줍니다 (기본 127.0.0.1).
+   화면은 윈도우 터미널 기본 크기(120×30)에 맞춰져 있습니다. 창이 더 작으면 아래쪽 줄이 잘립니다.
 4. 클라이언트 A : 닉네임 → `1` 방 만들기 → 스테이지 번호 → 입장 코드 확인
    클라이언트 B : 닉네임 → `2` 코드로 입장 → 코드 입력 → 바로 게임 시작
 5. 로비에서 `3` 을 누르면 스테이지별 랭킹 TOP 10 을 볼 수 있습니다.
@@ -115,7 +117,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 | 세션마다 `async` 수신 루프, 패킷 하나가 실패해도 연결 유지 | [GameServer/Network/ClientSession.cs](GameServer/Network/ClientSession.cs) `RunAsync()` (67행) |
 | 보내기는 `Channel` 큐 + 전용 `SendLoopAsync` 하나 (동시에 두 번 보내서 섞이는 것 방지) | 같은 파일 `Send()` (105행), `SendLoopAsync()` (111행) |
 | 패킷 종류 분기, 로그인 전 패킷 거부 | [GameServer/Network/PacketRouter.cs](GameServer/Network/PacketRouter.cs) |
-| 클라이언트 쪽 같은 형식 수신 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `TcpReceiveLoopAsync()` (92행), `ReadExactAsync()` (120행) |
+| 클라이언트 쪽 같은 형식 수신 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `TcpReceiveLoopAsync()` (99행), `ReadExactAsync()` (127행) |
 | 패킷 정의 | [Shared/Protocol.cs](Shared/Protocol.cs) |
 
 ### 2. UDP 위치 동기화 · 보간
@@ -124,8 +126,8 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 |---|---|
 | UDP 소켓, `HELLO|id|token` 으로 주소 등록 (TCP 로그인 때 받은 토큰 확인) | [GameServer/Network/UdpServer.cs](GameServer/Network/UdpServer.cs) `HandleHello()` (134행) |
 | `MOVE|id|seq|dir` (방향 입력) 받기, 등록된 주소가 아니면 버림(사칭 방지) | 같은 파일 `HandleMove()` (110행) |
-| 매 틱 `STATE|tick|x,y,방향,이동중,다음칸틱,칸당틱,방향정한사람|id,ack|id,ack` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (456행) |
-| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (190행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` (302행) |
+| 매 틱 `STATE|tick|x,y,방향,이동중,다음칸틱,칸당틱,방향정한사람|id,ack|id,ack` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (457행) |
+| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (197행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` (304행) |
 | **서버 시계 추정** — 받은 틱과 도착 시각으로 "지금 서버 틱" 을 부드럽게 추정 | [MazeClient/Interpolation.cs](MazeClient/Interpolation.cs) `ServerClock.OnTick()` (28행), `Now()` (42행) |
 | **스냅샷 보간** — 100ms 전 서버 시각의 위치를 그리고, 칸과 칸 사이를 한 칸 이동 시간에 걸쳐 선형 보간, 재시작 순간이동은 보간 안 함 | 같은 파일 `Interpolator.Add()` (85행), `Sample()` (96행) |
 
@@ -133,7 +135,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 내용 | 위치 |
 |---|---|
-| 게임 상태를 바꾸는 스레드는 **틱 루프 하나뿐** (33ms 고정 간격, 다른 스레드는 `Post()` 로 일을 넘김) | [GameServer/Game/GameLoop.cs](GameServer/Game/GameLoop.cs) `Run()` (51행), `RunOneTick()` (83행) |
+| 게임 상태를 바꾸는 스레드는 **틱 루프 하나뿐** (33ms 고정 간격, 다른 스레드는 `Post()` 로 일을 넘김) | [GameServer/Game/GameLoop.cs](GameServer/Game/GameLoop.cs) `Run()` (64행), `RunOneTick()` (96행) |
 | 틱마다 방향 입력 처리 → 정해진 틱이면 한 칸 전진 → 부딪혔으면 재시작 / 종점이면 클리어 → STATE 전송 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Tick()` (171행) |
 | **이동 속도는 서버가 정함** — 클라는 방향만 보내고, 한 칸 간격(`stages.step_ms`)은 서버 틱으로 셈 | 같은 파일 `StepCharacter()` (257행), [Shared/MazeRules.cs](Shared/MazeRules.cs) `StepTicks()` (73행), `TryStep()` (98행) |
 | 서버 판정 : 벽·맵 밖 → 장애물 → 코인 → 종점, 부딪히면 둘 다 재시작 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `StepCharacter()`, `Restart()` (308행) |
@@ -147,9 +149,9 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 | 내용 | 위치 |
 |---|---|
 | 스키마 / 시드(맵 데이터) | [sql/schema.sql](sql/schema.sql), [sql/seed.sql](sql/seed.sql) |
-| 시작 시 DB 없으면 자동 생성, `stages`·`item_types` 를 메모리로 로드 | [GameServer/Data/MySqlStore.cs](GameServer/Data/MySqlStore.cs) `InitAsync()` (51행), `EnsureSchemaAsync()` (137행), `LoadStagesAsync()` (190행) |
-| 접속 기록 (`players` 의 joined_at / left_at) | 같은 파일 `InsertPlayerAsync()` (237행), `MarkPlayerLeftAsync()` (249행) |
-| **판 종료 시 트랜잭션** — `matches` 1행 + `match_results` 2행을 한 트랜잭션으로, 실패하면 Rollback | 같은 파일 `SaveMatchAsync()` (264행, BeginTransaction 267 / Commit 302 / Rollback 306) |
+| 시작 시 DB 없으면 자동 생성, `stages`·`item_types` 를 메모리로 로드 | [GameServer/Data/MySqlStore.cs](GameServer/Data/MySqlStore.cs) `InitAsync()` (51행), `EnsureSchemaAsync()` (137행), `LoadStagesAsync()` (201행) |
+| 접속 기록 (`players` 의 joined_at / left_at) | 같은 파일 `InsertPlayerAsync()` (248행), `MarkPlayerLeftAsync()` (260행) |
+| **판 종료 시 트랜잭션** — `matches` 1행 + `match_results` 2행을 한 트랜잭션으로, 실패하면 Rollback | 같은 파일 `SaveMatchAsync()` (275행, BeginTransaction 278 / Commit 313 / Rollback 317) |
 | **저장 큐** — 틱 루프는 `Enqueue` 만 하고 끝, 백그라운드 작업 하나가 순서대로 저장 (실패 시 3번 재시도, 종료 시 남은 작업 비우기) | [GameServer/Data/SaveQueue.cs](GameServer/Data/SaveQueue.cs) `Enqueue()`, `RunAsync()` (64행), `SaveMatchAsync()` (115행), `FlushAsync()` (58행) |
 | 판 기록을 만드는 곳 (클리어 / 중간 이탈) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Clear()`, `Abandon()` → `SaveQueue.Enqueue(new MatchEndedJob(...))` |
 
@@ -157,9 +159,9 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 내용 | 위치 |
 |---|---|
-| 스테이지마다 Sorted Set 하나 (`maze:rank:stage:{id}`), 점수 = 팀점수 → 짧은 시간 → 적은 시도 순으로 한 숫자에 합침 | [GameServer/Data/RedisRanking.cs](GameServer/Data/RedisRanking.cs) `Score()` (42행) |
-| 클리어 저장 후 `ZADD`, `ZREVRANK` 로 이번 판 순위, `ZREVRANGE` 로 TOP 10 | 같은 파일 `AddAsync()` (85행), `RankOfAsync()` (100행), `TopAsync()` (109행) |
-| 서버 시작 시 MySQL `v_rankings` 로 Redis 다시 채우기 (Redis 가 비어도 복구) | 같은 파일 `RebuildAsync()` (74행) |
+| 스테이지마다 Sorted Set 하나 (`maze:22220677:rank:stage:{id}`), 점수 = 팀점수 → 짧은 시간 → 적은 시도 순으로 한 숫자에 합침 | [GameServer/Data/RedisRanking.cs](GameServer/Data/RedisRanking.cs) `Score()` (45행) |
+| 클리어 저장 후 `ZADD`, `ZREVRANK` 로 이번 판 순위, `ZREVRANGE` 로 TOP 10 | 같은 파일 `AddAsync()` (88행), `RankOfAsync()` (103행), `TopAsync()` (112행) |
+| 서버 시작 시 MySQL `v_rankings` 로 Redis 다시 채우기 (Redis 가 비어도 복구) | 같은 파일 `RebuildAsync()` (77행) |
 | 순위를 CLEAR_RANK 로 두 사람에게 보냄, Redis 가 없으면 MySQL 로 계산 | [GameServer/Data/SaveQueue.cs](GameServer/Data/SaveQueue.cs) `SaveMatchAsync()`, `NotifyRank()` |
 | 로비 랭킹 요청 (Redis → 안 되면 MySQL) | [GameServer/Game/Lobby.cs](GameServer/Game/Lobby.cs) `HandleRankingAsync()` |
 | 결과 화면 순위·TOP 10, 로비 랭킹 화면 | [MazeClient/InGame.cs](MazeClient/InGame.cs) `RenderResultRank()`, [MazeClient/Program.cs](MazeClient/Program.cs) `RenderRanking()` |
@@ -168,15 +170,15 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 내용 | 위치 |
 |---|---|
-| 판 진행 중 로그 쌓기 — 이동 궤적 (`moves`, 그 칸으로 갈 때 방향을 정한 사람 포함), 출발 (`starts`), 코인·보석 획득 (`pickups`), 부딪힌 위치·원인 (`deaths`), 방향 입력과 거부 결과 (`inputs`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 269행 / 287행 / 316행 / 482행, `ProcessInput()`, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
-| 판 하나 = 문서 하나 (`match_logs`, `_id` = matchId) 로 저장 (저장 큐에서 MySQL 다음에) | [GameServer/Data/MongoLog.cs](GameServer/Data/MongoLog.cs) `SaveAsync()` (64행) |
+| 판 진행 중 로그 쌓기 — 이동 궤적 (`moves`, 그 칸으로 갈 때 방향을 정한 사람 포함), 출발 (`starts`), 코인·보석 획득 (`pickups`), 부딪힌 위치·원인 (`deaths`), 방향 입력과 거부 결과 (`inputs`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 269행 / 287행 / 316행 / 483행, `ProcessInput()`, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
+| 판 하나 = 문서 하나 (`match_logs`, `matchId`+`startedAt` 으로 찾아 덮어써서 재시도해도 중복 없음) 로 저장 (저장 큐에서 MySQL 다음에) | [GameServer/Data/MongoLog.cs](GameServer/Data/MongoLog.cs) `SaveAsync()` (68행) |
 | 인덱스 (스테이지+종료 시각, 플레이어) | 같은 파일 `InitAsync()` (32행) |
 
 확인 예시 (mongosh):
 
 ```js
-use maze_escape
-db.match_logs.find({}, { status: 1, attempts: 1, pickups: 1, deaths: 1, summary: 1 }).sort({ _id: -1 }).limit(1)
+use maze_escape_22220677
+db.match_logs.find({}, { matchId: 1, status: 1, attempts: 1, pickups: 1, deaths: 1, summary: 1 }).sort({ endedAt: -1 }).limit(1)
 ```
 
 ## 폴더 구조

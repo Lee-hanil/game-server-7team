@@ -240,7 +240,7 @@ DB 에는 판이 끝나도 남아야 하는 것만 넣고, 실시간으로 바�
 | 접속 기록 | MySQL `players` | 접속 한 번 = 한 행 |
 | 스테이지 맵, 아이템 점수 | MySQL `stages`, `item_types` | 서버 시작 때 메모리로 올려서 판정에 사용 |
 | 판 결과 | MySQL `matches`, `match_results` | 서버를 꺼도 남아야 함, 트랜잭션으로 저장 |
-| 스테이지별 순위 | Redis `maze:rank:stage:{id}` | 순위 조회가 빠름, MySQL 로 다시 채울 수 있음 |
+| 스테이지별 순위 | Redis `maze:22220677:rank:stage:{id}` | 순위 조회가 빠름, MySQL 로 다시 채울 수 있음 |
 
 ### 테이블 요약
 
