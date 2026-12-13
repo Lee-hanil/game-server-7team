@@ -182,7 +182,7 @@ namespace MazeEscape
                 StepCharacter(nowMs, tick);
 
             // 3. 부딪혔으면 둘 다 재시작, 종점이면 클리어
-            if (_crash != null)    Restart(nowMs);
+            if (_crash != null)    Restart(nowMs, tick);
             else if (_reachedGoal) Clear(nowMs);
 
             if (State == RoomState.Playing) SendState(tick);
@@ -305,7 +305,7 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         // 부딪힘 → 둘 다 재시작
         // ═══════════════════════════════════════
-        private void Restart(long nowMs)
+        private void Restart(long nowMs, long tick)
         {
             var (cause, dx, dy) = _crash!.Value;
             _crash = null;
@@ -343,6 +343,7 @@ namespace MazeEscape
                 StartY    = CharY,
                 Coins     = CoinPositions(),
                 FreezeMs  = MazeRules.RESPAWN_FREEZE_MS,
+                Tick      = tick,
             });
 
             Log.Info($"[게임] {Code} {(cause == "WALL" ? "벽" : "장애물")}에 부딪힘 ({dx},{dy}) " +

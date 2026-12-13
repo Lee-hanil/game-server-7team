@@ -163,6 +163,8 @@ namespace MazeEscape
             _predictor.Reset(_grid, d.StartX, d.StartY, _stepTicks);
             _view.Reset(d.StartX, d.StartY, _stepTicks);
             _steererId = 0;
+            // UDP 는 TCP 보다 늦게 올 수 있습니다 (L 키 인공 지연이면 더). 부딪히기 전 STATE 가 지금 와도 버립니다.
+            _lastStateTick = Math.Max(_lastStateTick, d.Tick - 1);
 
             _attempt = d.Attempt;
             _myScore = _partnerScore = _teamScore = 0;

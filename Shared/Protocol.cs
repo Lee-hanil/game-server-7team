@@ -196,6 +196,8 @@ namespace MazeEscape
         public List<CoinPos> Coins { get; set; } = new();
         /// <summary>이 시간 동안은 방향 입력을 받지 않습니다 (어디서 부딪혔는지 보여주는 시간)</summary>
         public int  FreezeMs  { get; set; }
+        /// <summary>재시작한 서버 틱. 이보다 오래된 STATE(부딪히기 전 위치)는 늦게 와도 버립니다.</summary>
+        public long Tick      { get; set; }
     }
 
     public class PartnerLeft   { public int Type { get; set; } = PacketType.PARTNER_LEFT;   public string Nickname { get; set; } = ""; }
