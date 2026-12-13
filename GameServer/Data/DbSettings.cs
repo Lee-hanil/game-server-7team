@@ -8,9 +8,15 @@ namespace MazeEscape
 {
     public class MySqlSettings
     {
+        /// <summary>
+        /// 기본 DB 이름 (MySQL·MongoDB). 같은 팀원이 같은 게임을 따로 만들어 같은 PC 에서 점검할 수 있으므로
+        /// "maze_escape" 처럼 흔한 이름이 겹치지 않게 학번을 붙였습니다. (sql/schema.sql 의 이름과 같아야 함)
+        /// </summary>
+        public const string DEFAULT_DB = "maze_escape_22220677";
+
         public string Host     { get; set; } = "localhost";
         public int    Port     { get; set; } = 3306;
-        public string Database { get; set; } = "maze_escape";
+        public string Database { get; set; } = DEFAULT_DB;
         public string User     { get; set; } = "root";
         public string Password { get; set; } = "";
     }
@@ -26,7 +32,7 @@ namespace MazeEscape
     {
         public string Host     { get; set; } = "127.0.0.1";
         public int    Port     { get; set; } = 27017;
-        public string Database { get; set; } = "maze_escape";
+        public string Database { get; set; } = MySqlSettings.DEFAULT_DB;
         public string User     { get; set; } = "";
         public string Password { get; set; } = "";
     }

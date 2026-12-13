@@ -9,7 +9,7 @@
 --  step_ms  : 캐릭터가 한 칸 나아가는 간격. 스테이지가 올라갈수록 빨라집니다.
 -- ═══════════════════════════════════════
 
-USE maze_escape;
+USE maze_escape_22220677;
 
 DELETE FROM item_types;
 INSERT INTO item_types (id, code, name, score, tile) VALUES

@@ -3,7 +3,7 @@
   "MySql": {
     "Host": "localhost",
     "Port": 3306,
-    "Database": "maze_escape",
+    "Database": "maze_escape_22220677",
     "User": "root",
     "Password": ""
   },
@@ -15,7 +15,7 @@
   "Mongo": {
     "Host": "127.0.0.1",
     "Port": 27017,
-    "Database": "maze_escape",
+    "Database": "maze_escape_22220677",
     "User": "",
     "Password": ""
   }

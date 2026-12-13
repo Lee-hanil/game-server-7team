@@ -10,10 +10,10 @@ namespace MazeEscape
     /// ═══════════════════════════════════════════════
     ///  [배운 내용 5] Redis Sorted Set — 스테이지별 랭킹
     ///
-    ///  키      maze:rank:stage:{stageId}   (Sorted Set)
+    ///  키      maze:22220677:rank:stage:{stageId}   (Sorted Set, 학번은 StudentConfig 에서)
     ///  멤버    matchId
     ///  점수    팀 점수 ↓ → 클리어 시간 ↑ → 시도 횟수 ↑ 를 숫자 하나로 합친 값 (클수록 위)
-    ///  상세    maze:match:{matchId}         (Hash: 닉네임, 점수, 시간, 시도)
+    ///  상세    maze:22220677:match:{matchId}         (Hash: 닉네임, 점수, 시간, 시도)
     ///
     ///  ZADD 로 넣고, ZREVRANK 로 이번 판 순위를, ZREVRANGE 로 상위 10팀을 바로 꺼냅니다.
     ///  MySQL 에서 매번 정렬하는 것보다 빠르고, 판이 쌓여도 log(N) 입니다.
@@ -30,8 +30,11 @@ namespace MazeEscape
 
         private IDatabase DbRedis => _redis!.GetDatabase();
 
-        public static string RankKey(int stageId)  => $"maze:rank:stage:{stageId}";
-        public static string MatchKey(long matchId) => $"maze:match:{matchId}";
+        /// <summary>다른 프로젝트(같은 팀원의 같은 게임 등)와 키가 겹치지 않게 학번을 붙입니다</summary>
+        private static readonly string Prefix = $"maze:{StudentConfig.STUDENT_ID}";
+
+        public static string RankKey(int stageId)  => $"{Prefix}:rank:stage:{stageId}";
+        public static string MatchKey(long matchId) => $"{Prefix}:match:{matchId}";
 
         /// <summary>
         /// 세 기준을 숫자 하나로 합칩니다. 큰 값이 높은 순위입니다.

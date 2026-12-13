@@ -176,12 +176,23 @@ namespace MazeEscape
             }
         }
 
-        private static async Task RunScriptAsync(MySqlConnection conn, string fileName)
+        /// <summary>
+        /// sql 폴더의 스크립트를 실행합니다. 스크립트는 기본 DB 이름(MySqlSettings.DEFAULT_DB)으로 적혀 있으므로
+        /// dbsettings.json 에서 다른 DB 이름을 쓰면 그 이름으로 바꿔서 실행합니다.
+        /// </summary>
+        private async Task RunScriptAsync(MySqlConnection conn, string fileName)
         {
             string? dir = ServerPaths.SqlDir;
             if (dir == null) throw new FileNotFoundException("sql 폴더(sql/schema.sql)를 찾지 못했습니다");
 
             string sql = await File.ReadAllTextAsync(Path.Combine(dir, fileName), Encoding.UTF8);
+            if (_cfg.Database != MySqlSettings.DEFAULT_DB)
+            {
+                // DB 이름은 SQL 에 그대로 들어가므로 영문·숫자·밑줄만 허용합니다
+                if (!System.Text.RegularExpressions.Regex.IsMatch(_cfg.Database, "^[A-Za-z0-9_]{1,64}$"))
+                    throw new InvalidOperationException($"DB 이름 '{_cfg.Database}' 에는 영문·숫자·밑줄만 쓸 수 있습니다");
+                sql = sql.Replace(MySqlSettings.DEFAULT_DB, _cfg.Database);
+            }
             await using var cmd = new MySqlCommand(sql, conn);   // 여러 문장을 한 번에 실행
             await cmd.ExecuteNonQueryAsync();
             Log.Good($"[MySQL] {fileName} 실행 완료");

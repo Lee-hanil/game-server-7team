@@ -5,7 +5,7 @@
 --         또는  mysql -u root -p < sql/schema.sql
 --  다음 : sql/seed.sql (스테이지 맵, 아이템 종류)
 --
---  ※ 서버를 켰는데 maze_escape DB 가 없으면 서버가 이 파일과 seed.sql 을 자동으로 실행합니다.
+--  ※ 서버를 켰는데 maze_escape_22220677 DB 가 없으면 서버가 이 파일과 seed.sql 을 자동으로 실행합니다.
 --  ※ 다시 실행하면 테이블을 지우고 새로 만듭니다 (기록이 모두 지워짐).
 --
 --  게임 방식 : 두 사람이 캐릭터 하나를 같이 움직입니다 (방장 W·S, 들어온 사람 A·D).
@@ -16,11 +16,11 @@
 --  판 결과·점수처럼 정확히 맞아야 하는 것은 MySQL 에 트랜잭션으로 저장합니다.
 -- ═══════════════════════════════════════════════════════════════
 
-CREATE DATABASE IF NOT EXISTS maze_escape
+CREATE DATABASE IF NOT EXISTS maze_escape_22220677
     DEFAULT CHARACTER SET utf8mb4
     DEFAULT COLLATE utf8mb4_0900_ai_ci;
 
-USE maze_escape;
+USE maze_escape_22220677;
 
 DROP VIEW  IF EXISTS v_rankings;
 DROP TABLE IF EXISTS match_results;

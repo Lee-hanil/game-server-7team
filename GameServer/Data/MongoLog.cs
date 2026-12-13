@@ -10,7 +10,7 @@ namespace MazeEscape
     /// ═══════════════════════════════════════════════
     ///  [배운 내용 6] MongoDB — 판 로그
     ///
-    ///  컬렉션 match_logs, 판 하나 = 문서 하나 (_id = matchId)
+    ///  컬렉션 match_logs, 판 하나 = 문서 하나 (matchId + startedAt 으로 찾음, _id 는 MongoDB 가 정함)
     ///    moves   : 이동 궤적 (한 칸 움직일 때마다 t, 시도, 누가, x, y)
     ///    spawns  : 시도마다 두 명의 출발 위치 (궤적을 다시 그릴 때 시작점)
     ///    pickups : 코인 획득 (ERD 의 item_pickups 테이블을 여기로 옮김)
@@ -49,6 +49,7 @@ namespace MazeEscape
                 {
                     new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("stageId").Descending("endedAt")),
                     new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("players.playerId")),
+                    new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("matchId").Ascending("startedAt")),
                 });
 
                 Available = true;
@@ -60,14 +61,17 @@ namespace MazeEscape
             }
         }
 
-        /// <summary>판 로그 문서 하나를 넣습니다. _id 가 matchId 라 다시 시도해도 중복되지 않습니다.</summary>
+        /// <summary>
+        /// 판 로그 문서 하나를 넣습니다. (matchId, startedAt) 으로 찾아 덮어쓰므로 저장 큐가 다시 시도해도 중복되지 않고,
+        /// MySQL DB 를 새로 만들어 판 번호가 1 부터 다시 시작돼도 예전 판 로그를 덮어쓰지 않습니다.
+        /// </summary>
         public async Task SaveAsync(MatchRecord m)
         {
             if (_logs == null) return;
 
             var doc = new BsonDocument
             {
-                { "_id",         m.MatchId },
+                { "matchId",     m.MatchId },
                 { "stageId",     m.StageId },
                 { "stageName",   m.StageName },
                 { "roomCode",    m.RoomCode },
@@ -121,7 +125,10 @@ namespace MazeEscape
             };
 
             await _logs.ReplaceOneAsync(
-                Builders<BsonDocument>.Filter.Eq("_id", m.MatchId), doc, new ReplaceOptions { IsUpsert = true });
+                Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("matchId", m.MatchId),
+                    Builders<BsonDocument>.Filter.Eq("startedAt", m.StartedAt.ToUniversalTime())),
+                doc, new ReplaceOptions { IsUpsert = true });
         }
     }
 }
