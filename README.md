@@ -7,6 +7,9 @@
 - 게임 이름 : **MazeEscape (미로 탈출)**
 - 솔루션 : [MazeEscape.sln](MazeEscape.sln) — `GameServer`(서버) + `MazeClient`(콘솔 클라이언트, 중간과제 TestClient 를 고친 것)
 - 이 작업에 쓴 프롬프트 기록 : [prompts.md](prompts.md)
+- 플레이 영상 (55초, 한글 자막) : [docs/MazeEscape_play.mp4](docs/MazeEscape_play.mp4) — VS Code 에서 서버 1개 + 클라이언트 2개를 띄워
+  방 만들기 → 코드 입장 → 벽 충돌 → 치팅 시연(H) → 클리어·저장 → 랭킹 → 혼자 연습까지 보여 줍니다.
+  영상 속 키 입력은 녹화용 스크립트가 대신 눌렀고, 화면은 실제 서버·클라이언트 출력입니다.
 
 ## 게임 규칙 (요약)
 
@@ -199,5 +202,5 @@ MazeClient/            콘솔 클라이언트
   Interpolation.cs     서버 시계 추정 + 보간
 Shared/                서버·클라 공용 (포트, 패킷, 게임 규칙 상수)
 sql/                   schema.sql, seed.sql
-docs/                  기획서, ERD, 화면 흐름
+docs/                  기획서, ERD, 화면 흐름, 플레이 영상
 ```
