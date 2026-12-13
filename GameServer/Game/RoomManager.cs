@@ -24,7 +24,7 @@ namespace MazeEscape
         // ═══════════════════════════════════════
         // 방 만들기
         // ═══════════════════════════════════════
-        public static void Create(ClientSession s, int stageId)
+        public static void Create(ClientSession s, int stageId, bool practice = false)
         {
             if (!s.IsConnected) return;
 
@@ -45,10 +45,18 @@ namespace MazeEscape
             string code;
             do { code = NewCode(); } while (_rooms.ContainsKey(code));
 
-            var room = new Room(code, stage, s);
+            var room = new Room(code, stage, s, practice);
             _rooms[code] = room;
             s.Room = room;
             UpdateCount();
+
+            // 혼자 연습 : 상대를 기다리지 않고 바로 시작합니다 (게임 중이라 다른 사람은 이 코드로 못 들어옴)
+            if (practice)
+            {
+                Log.Info($"[방] {code} 혼자 연습 - {s.Tag}, 스테이지 {stage.Id} {stage.Name}");
+                room.StartGame(GameServer.Instance.Loop.NowMs);
+                return;
+            }
 
             s.Send(new RoomCreated { RoomCode = code, StageId = stage.Id, StageName = stage.Name });
             Log.Info($"[방] {code} 생성 - 방장 {s.Tag}, 스테이지 {stage.Id} {stage.Name}");

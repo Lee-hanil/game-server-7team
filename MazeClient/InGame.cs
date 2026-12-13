@@ -28,6 +28,8 @@ namespace MazeEscape
         private static int    _partnerId;
         private static string _partnerNick = "";
         private static string _partnerKeys = "";
+        /// <summary>혼자 연습 판 (상대 없음, 저장 안 함)</summary>
+        private static bool   _practice;
 
         // ── 캐릭터 (서버 상태 · 예측 · 보간) ──
         private static readonly ServerClock  _clock = new();
@@ -98,7 +100,10 @@ namespace MazeEscape
             _stepTicks  = g.StepTicks;
             _startX     = g.StartX;
             _startY     = g.StartY;
+            _practice   = g.Practice;
 
+            // 지난 판의 상대 정보가 남지 않게 비웁니다 (연습 판에는 상대가 없음)
+            _partnerId = 0; _partnerNick = ""; _partnerKeys = "";
             foreach (PlayerSlot s in g.Players)
             {
                 if (s.PlayerId == _myId) _myKeys = s.Keys;
@@ -121,8 +126,16 @@ namespace MazeEscape
             _clearRank = null;
             _elapsed.Restart();
 
-            AddEvent($"게임 시작! 상대 : {_partnerNick}");
-            AddEvent($"내 키는 {MazeRules.KeysName(_myKeys)}, {_partnerNick} 키는 {MazeRules.KeysName(_partnerKeys)}");
+            if (_practice)
+            {
+                AddEvent("혼자 연습 시작! 이번 판은 랭킹·DB 에 저장하지 않습니다");
+                AddEvent($"내 키는 {MazeRules.KeysName(_myKeys)}");
+            }
+            else
+            {
+                AddEvent($"게임 시작! 상대 : {_partnerNick}");
+                AddEvent($"내 키는 {MazeRules.KeysName(_myKeys)}, {_partnerNick} 키는 {MazeRules.KeysName(_partnerKeys)}");
+            }
             ChangeScene(Scene.InGame);
         }
 
@@ -271,6 +284,12 @@ namespace MazeEscape
         /// </summary>
         private static void SpeedHackTest()
         {
+            if (_practice)
+            {
+                // 연습 판에는 상대 키가 없어서 남의 키 거부를 보여 줄 수 없습니다
+                AddEvent("[핵 시연] 연습 판에서는 상대 키가 없습니다. 2인 방에서 해 보세요");
+                return;
+            }
             if (!_net.UdpReady || _partnerKeys.Length < 2) return;
             for (int i = 0; i < 10; i++)
                 SendTurn(_partnerKeys[i % 2].ToString());
@@ -335,7 +354,7 @@ namespace MazeEscape
             StageClear? c = _clear;
             if (c == null) return;
 
-            f.Line($"  [ 스테이지 클리어! - {c.StageName} ]", ConsoleColor.Green);
+            f.Line($"  [ {(_practice ? "연습 클리어!" : "스테이지 클리어!")} - {c.StageName} ]", ConsoleColor.Green);
             f.Line();
             f.Line($"  팀 점수     {c.TeamScore} 점", ConsoleColor.Yellow);
             f.Line($"  클리어 시간 {FormatTime(c.ClearTimeMs)}");
@@ -345,9 +364,10 @@ namespace MazeEscape
             foreach (PlayerResult p in c.Players)
                 f.Line($"  {Screen.Pad(p.Nickname, 14)}  {p.Turns,8}   {p.Coins,4}   {p.Score,4}   {p.Deaths,6}",
                        p.PlayerId == _myId ? ConsoleColor.Green : ConsoleColor.Cyan);
-            f.Line("  (코인·부딪힘은 그 순간 방향을 정하고 있던 사람 몫)", ConsoleColor.DarkGray);
+            if (!_practice) f.Line("  (코인·부딪힘은 그 순간 방향을 정하고 있던 사람 몫)", ConsoleColor.DarkGray);
             f.Line();
-            RenderResultRank(f, c);
+            if (_practice) f.Line("  혼자 연습이라 랭킹·DB 에 저장하지 않았습니다. 순위는 2인 방에서 클리어해야 들어갑니다.", ConsoleColor.Gray);
+            else           RenderResultRank(f, c);
             f.Line();
             f.Line("  엔터  로비로", ConsoleColor.DarkGray);
         }
@@ -445,12 +465,12 @@ namespace MazeEscape
             var hud = new List<(string, ConsoleColor)>
             {
                 ($"스테이지  {_stageName}  (한 칸 {_stepMs / 1000.0:F2}초)", ConsoleColor.White),
-                ($"판 번호   #{_matchId}",                              ConsoleColor.DarkGray),
+                (_practice ? "판 번호   연습 (저장 안 함)" : $"판 번호   #{_matchId}", ConsoleColor.DarkGray),
                 ($"시도      {_attempt} 번째",                          ConsoleColor.Gray),
                 ($"경과      {FormatTime(now)}",                        ConsoleColor.Gray),
                 ($"팀 점수   {_teamScore}",                             ConsoleColor.Yellow),
-                ($"나   {_myKeys[0]}·{_myKeys[1]}  {_myNick}  {_myScore}점",          ConsoleColor.Green),
-                ($"상대 {_partnerKeys[0]}·{_partnerKeys[1]}  {_partnerNick}  {_partnerScore}점", ConsoleColor.Cyan),
+                ($"나   {MazeRules.KeysShort(_myKeys)}  {_myNick}  {_myScore}점",          ConsoleColor.Green),
+                (_practice ? "상대 없음 (혼자 연습)" : $"상대 {MazeRules.KeysShort(_partnerKeys)}  {_partnerNick}  {_partnerScore}점", ConsoleColor.Cyan),
                 ($"진행      {heading}",                                _drawMoving ? ConsoleColor.White : ConsoleColor.Yellow),
                 (FrozenText(now),                                      ConsoleColor.Red),
                 ("## 벽  XX 장애물 (부딪히면 둘 다 처음부터)",         ConsoleColor.DarkGray),
@@ -483,7 +503,7 @@ namespace MazeEscape
                    ConsoleColor.DarkGray);
             f.Line($"  [UDP] STATE {_stateReceived}개 받음 · 순서가 늦어 버린 것 {_stateDroppedOld}개 · 서버 위치 ({_predictor.ServerX},{_predictor.ServerY})",
                    ConsoleColor.DarkGray);
-            f.Line($"  내 키 {_myKeys[0]} {_myKeys[1]}   H 핵 시연   L 지연({_net.LagMs}ms)   " +
+            f.Line($"  내 키 {string.Join(" ", _myKeys.ToCharArray())}   H 핵 시연   L 지연({_net.LagMs}ms)   " +
                    $"P 예측 {(_predOn ? "끄기" : "켜기")}   I 보간 {(_interpOn ? "끄기" : "켜기")}   Q 나가기",
                    ConsoleColor.DarkGray);
         }

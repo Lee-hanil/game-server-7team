@@ -61,6 +61,8 @@ namespace MazeEscape
         public Stage  Stage { get; }
         public ClientSession Host { get; }
         public RoomState State { get; private set; } = RoomState.Waiting;
+        /// <summary>혼자 연습 방 : 한 명이 W·A·S·D 를 다 맡고, 판 기록은 DB·랭킹에 저장하지 않습니다</summary>
+        public bool Practice { get; }
 
         public List<ClientSession> Members { get; } = new();
 
@@ -100,29 +102,31 @@ namespace MazeEscape
         /// <summary>이번 틱에 처리할 방향 입력 (도착한 순서 그대로)</summary>
         private readonly List<(PlayerState Player, int Seq, string Dir)> _inputs = new();
 
-        public Room(string code, Stage stage, ClientSession host)
+        public Room(string code, Stage stage, ClientSession host, bool practice = false)
         {
-            Code  = code;
-            Stage = stage;
-            Host  = host;
+            Code     = code;
+            Stage    = stage;
+            Host     = host;
+            Practice = practice;
             Members.Add(host);
         }
 
         // ═══════════════════════════════════════
-        // 게임 시작 — 2명이 모이면 RoomManager 가 부릅니다
+        // 게임 시작 — 2명이 모이면 (혼자 연습은 방을 만들자마자) RoomManager 가 부릅니다
         // ═══════════════════════════════════════
         public void StartGame(long nowMs)
         {
             State     = RoomState.Playing;
-            MatchId   = Ids.NextMatchId();
+            // 연습 판은 저장하지 않으므로 판 번호를 쓰지 않습니다 (DB 의 판 번호가 비지 않게)
+            MatchId   = Practice ? 0 : Ids.NextMatchId();
             Attempt   = 1;
             StartedAt = DateTime.Now;
             StartedMs = nowMs;
 
-            // 방장(먼저 들어온 사람) = W·S, 들어온 사람 = A·D
+            // 방장(먼저 들어온 사람) = W·S, 들어온 사람 = A·D, 혼자 연습 = W·A·S·D
             Players.Clear();
             for (int i = 0; i < Members.Count; i++)
-                Players.Add(new PlayerState(Members[i], MazeRules.KeysFor(i)) { LastRefill = nowMs });
+                Players.Add(new PlayerState(Members[i], Practice ? MazeRules.PRACTICE_KEYS : MazeRules.KeysFor(i)) { LastRefill = nowMs });
 
             Grid = Stage.CreateGrid();
             _log = new MatchLog();
@@ -139,6 +143,7 @@ namespace MazeEscape
                 Players    = Players.Select(p => new PlayerSlot { PlayerId = p.PlayerId, Nickname = p.Nickname, Keys = p.Keys }).ToList(),
                 StartX     = CharX,
                 StartY     = CharY,
+                Practice   = Practice,
                 Attempt    = Attempt,
                 TickMs     = MazeRules.TICK_MS,
                 StepMs     = Stage.StepMs,
@@ -146,7 +151,7 @@ namespace MazeEscape
                 ItemScores = ItemCatalog.Scores(),
             });
 
-            Log.Good($"[게임] {Code} 시작 - 판 #{MatchId} 스테이지 {Stage.Name} (한 칸 {Stage.StepMs}ms) : " +
+            Log.Good($"[게임] {Code} 시작 - {(Practice ? "혼자 연습" : $"판 #{MatchId}")} 스테이지 {Stage.Name} (한 칸 {Stage.StepMs}ms) : " +
                      string.Join(", ", Players.Select(p => $"{p.Nickname}={p.Keys}")));
         }
 
@@ -363,6 +368,12 @@ namespace MazeEscape
             foreach (ClientSession m in Members)
                 if (m != leaver) m.Send(new PartnerLeft { Nickname = leaver.Nickname });
 
+            if (Practice)
+            {
+                Log.Info($"[게임] {Code} 혼자 연습 끝 - {leaver.Tag} 가 나감 (시도 {Attempt}, 저장 안 함)");
+                return;
+            }
+
             Log.Warn($"[게임] {Code} 판 #{MatchId} 중간 이탈 - {leaver.Tag} 가 나감 (시도 {Attempt}, {nowMs - StartedMs}ms)");
 
             SaveQueue.Enqueue(new MatchEndedJob(BuildRecord("ABANDON", null)));
@@ -423,6 +434,13 @@ namespace MazeEscape
                     Turns    = p.Turns,
                 }).ToList(),
             });
+
+            if (Practice)
+            {
+                // 연습은 랭킹·DB 에 넣지 않습니다 (두 명 공동 조작 기록만 순위에 들어감)
+                Log.Good($"[게임] {Code} 혼자 연습 클리어 - 점수 {teamScore}, {clearTimeMs}ms, 시도 {Attempt} (저장 안 함)");
+                return;
+            }
 
             Log.Good($"[게임] {Code} 클리어! 판 #{MatchId} 팀 점수 {teamScore}, {clearTimeMs}ms, 시도 {Attempt}");
 

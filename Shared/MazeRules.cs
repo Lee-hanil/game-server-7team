@@ -56,7 +56,18 @@ namespace MazeEscape
         /// <summary>자리 순서(0 = 방장, 1 = 들어온 사람)마다 맡는 키</summary>
         public static string KeysFor(int slot) => slot == 0 ? "WS" : "AD";
 
-        public static string KeysName(string keys) => keys == "WS" ? "W·S (위·아래)" : "A·D (왼쪽·오른쪽)";
+        /// <summary>혼자 연습할 때는 네 방향 키를 모두 맡습니다</summary>
+        public const string PRACTICE_KEYS = "WASD";
+
+        public static string KeysName(string keys) => keys switch
+        {
+            "WS" => "W·S (위·아래)",
+            "AD" => "A·D (왼쪽·오른쪽)",
+            _    => KeysShort(keys) + " (전부)",
+        };
+
+        /// <summary>"WS" → "W·S"</summary>
+        public static string KeysShort(string keys) => string.Join("·", keys.ToCharArray());
 
         /// <summary>한 칸 이동 간격을 틱 수로 (서버와 클라가 같은 값을 쓰도록)</summary>
         public static int StepTicks(int stepMs) =>

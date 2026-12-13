@@ -33,8 +33,9 @@ namespace MazeEscape
         private static List<StageInfo> _stages = new();
 
         // ── 로비 ──
-        /// <summary>스테이지 고르기 화면에서 고른 다음 할 일 (방 만들기 / 랭킹 보기)</summary>
-        private static bool   _pickForRanking;
+        /// <summary>스테이지 고르기 화면에서 고른 다음 할 일</summary>
+        private enum PickFor { Room, Ranking, Practice }
+        private static PickFor _pickFor;
         private static string _notice = "";
         private static DateTime _noticeUntil;
 
@@ -291,7 +292,7 @@ namespace MazeEscape
             switch (DigitOf(key.Key))
             {
                 case 1:
-                    _pickForRanking = false;
+                    _pickFor = PickFor.Room;
                     ChangeScene(Scene.PickStage);
                     return;
                 case 2:
@@ -301,7 +302,11 @@ namespace MazeEscape
                     return;
                 }
                 case 3:
-                    _pickForRanking = true;
+                    _pickFor = PickFor.Ranking;
+                    ChangeScene(Scene.PickStage);
+                    return;
+                case 4:
+                    _pickFor = PickFor.Practice;
                     ChangeScene(Scene.PickStage);
                     return;
             }
@@ -317,8 +322,12 @@ namespace MazeEscape
             if (n == null || n > _stages.Count) return;
 
             int stageId = _stages[n.Value - 1].Id;
-            if (_pickForRanking) _net.Send(new RankingReq { StageId = stageId });
-            else                 _net.Send(new RoomCreate { StageId = stageId });
+            switch (_pickFor)
+            {
+                case PickFor.Ranking:  _net.Send(new RankingReq { StageId = stageId });                  break;
+                case PickFor.Room:     _net.Send(new RoomCreate { StageId = stageId });                  break;
+                case PickFor.Practice: _net.Send(new RoomCreate { StageId = stageId, Practice = true }); break;
+            }
 
             ChangeScene(Scene.Lobby);
         }
@@ -386,6 +395,7 @@ namespace MazeEscape
             f.Line("  1  방 만들기 (스테이지 선택)");
             f.Line("  2  입장 코드로 들어가기");
             f.Line("  3  스테이지 랭킹 보기");
+            f.Line("  4  혼자 연습 (W·A·S·D 모두 내 키, 랭킹·DB 에 저장 안 함)");
             f.Line("  Q  종료");
             f.Line();
             f.Line("  [ 게임 방법 ]", ConsoleColor.DarkGray);
@@ -396,7 +406,12 @@ namespace MazeEscape
 
         private static void RenderPickStage(Frame f)
         {
-            f.Line(_pickForRanking ? "  [ 랭킹을 볼 스테이지 ]" : "  [ 방을 만들 스테이지 ]", ConsoleColor.White);
+            f.Line(_pickFor switch
+            {
+                PickFor.Ranking  => "  [ 랭킹을 볼 스테이지 ]",
+                PickFor.Practice => "  [ 혼자 연습할 스테이지 ]  (W·A·S·D 모두 내 키, 기록은 저장 안 함)",
+                _                => "  [ 방을 만들 스테이지 ]",
+            }, ConsoleColor.White);
             f.Line();
             for (int i = 0; i < _stages.Count; i++)
                 f.Line($"  {i + 1}  {Screen.Pad(_stages[i].Name, 10)}  {_stages[i].Width}x{_stages[i].Height}  " +

@@ -42,8 +42,8 @@ namespace MazeEscape
 
                 case PacketType.ROOM_CREATE:
                 {
-                    int stageId = obj.ToObject<RoomCreate>()!.StageId;
-                    loop.Post(() => RoomManager.Create(session, stageId));
+                    RoomCreate req = obj.ToObject<RoomCreate>()!;
+                    loop.Post(() => RoomManager.Create(session, req.StageId, req.Practice));
                     break;
                 }
 

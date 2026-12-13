@@ -94,7 +94,13 @@ namespace MazeEscape
         public int    StepMs { get; set; }
     }
 
-    public class RoomCreate    { public int Type { get; set; } = PacketType.ROOM_CREATE;    public int StageId { get; set; } }
+    public class RoomCreate
+    {
+        public int  Type     { get; set; } = PacketType.ROOM_CREATE;
+        public int  StageId  { get; set; }
+        /// <summary>혼자 연습 : 상대를 기다리지 않고 바로 시작, W·A·S·D 모두 내 키, 기록은 저장하지 않음</summary>
+        public bool Practice { get; set; }
+    }
     public class RoomJoin      { public int Type { get; set; } = PacketType.ROOM_JOIN;      public string RoomCode { get; set; } = ""; }
     public class RoomJoinFail  { public int Type { get; set; } = PacketType.ROOM_JOIN_FAIL; public string Reason { get; set; } = ""; }
     public class RoomLeave     { public int Type { get; set; } = PacketType.ROOM_LEAVE; }
@@ -146,6 +152,8 @@ namespace MazeEscape
         /// <summary>캐릭터 출발 위치</summary>
         public int    StartX    { get; set; }
         public int    StartY    { get; set; }
+        /// <summary>혼자 연습 판 (판 번호 0, DB·랭킹에 저장하지 않음)</summary>
+        public bool   Practice  { get; set; }
         public int    Attempt   { get; set; }
         public int    TickMs    { get; set; }
         /// <summary>한 칸 나아가는 간격 (스테이지마다 다름)</summary>
