@@ -21,6 +21,8 @@
 6. 코인 `$` 10점, 보석 `<>` 50점 (점수는 `item_types` 테이블 값). 점수는 그 순간 방향을 정하고 있던 사람 몫으로 기록되고, 팀 점수는 둘의 합입니다.
 7. 종점 `[]` 에 닿으면 **클리어** → 결과 화면에 이번 판 순위와 TOP 10
 8. 게임 중 한 명이 나가면 판은 "중간 이탈(ABANDON)" 로 끝나고 남은 사람은 로비로 돌아갑니다.
+9. **혼자 연습** (로비 `4`) : 상대 없이 바로 시작하고 혼자 `W`·`A`·`S`·`D` 를 모두 씁니다. 맵·속도·부딪힘·코인 판정은 같고,
+   기록은 **랭킹·MySQL·MongoDB 어디에도 저장하지 않습니다** (판 번호도 쓰지 않음). 맵을 익히거나 혼자 테스트할 때 씁니다.
 
 이동·부딪힘·코인·클리어 판정과 이동 속도는 **모두 서버**가 정합니다. 클라이언트는 방향 입력을 보내고 결과를 그릴 뿐입니다.
 (기획서 : [docs/GAME_PLAN.md](docs/GAME_PLAN.md))
@@ -83,6 +85,7 @@ GitHub 에는 [GameServer/dbsettings.example.json](GameServer/dbsettings.example
 4. 클라이언트 A : 닉네임 → `1` 방 만들기 → 스테이지 번호 → 입장 코드 확인
    클라이언트 B : 닉네임 → `2` 코드로 입장 → 코드 입력 → 바로 게임 시작
 5. 로비에서 `3` 을 누르면 스테이지별 랭킹 TOP 10 을 볼 수 있습니다.
+   혼자 확인할 때는 클라이언트 하나만 띄우고 로비에서 `4` (혼자 연습) → 스테이지 번호를 누르면 됩니다 (저장 안 됨).
 6. 서버 종료는 `Ctrl+C` (저장 큐에 남은 작업을 최대 5초 기다렸다가 끝납니다).
 
 Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작한 뒤, MazeClient 를 "새 인스턴스 시작" 으로 두 번 띄워도 됩니다.
@@ -92,7 +95,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 | 키 | 동작 |
 |---|---|
 | 내 키 (`W`·`S` 또는 `A`·`D`, 방향키도 됨) | 캐릭터 방향 바꾸기 (처음 누르면 출발). 상대 키를 누르면 "상대 담당" 안내만 나오고 보내지 않음 |
-| `H` | **핵 시연** — 조작된 클라이언트처럼 **상대 키로** 방향 입력 10개를 한 번에 보냄. 서버가 남의 키·너무 빠른 입력을 거부하고 서버 콘솔에 `[치팅 의심]`, 내 화면은 서버 위치로 되돌아감 |
+| `H` | **핵 시연** — 조작된 클라이언트처럼 **상대 키로** 방향 입력 10개를 한 번에 보냄. 서버가 남의 키·너무 빠른 입력을 거부하고 서버 콘솔에 `[치팅 의심]`, 내 화면은 서버 위치로 되돌아감. 혼자 연습에서는 상대 키가 없어 안내만 나옴 |
 | `L` | **인공 지연** 0 → 100 → 200ms (UDP 왕복). 지연이 있어도 내 입력은 예측으로 바로 보임 |
 | `P` | **예측 끄기/켜기** — 끄면 내가 꺾은 것이 왕복 지연만큼 늦게 보이는 것을 비교할 수 있음 |
 | `I` | **보간 끄기/켜기** — 끄면 서버 위치가 칸 단위로 툭툭 끊겨 보임 |
@@ -121,8 +124,8 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 |---|---|
 | UDP 소켓, `HELLO|id|token` 으로 주소 등록 (TCP 로그인 때 받은 토큰 확인) | [GameServer/Network/UdpServer.cs](GameServer/Network/UdpServer.cs) `HandleHello()` (134행) |
 | `MOVE|id|seq|dir` (방향 입력) 받기, 등록된 주소가 아니면 버림(사칭 방지) | 같은 파일 `HandleMove()` (110행) |
-| 매 틱 `STATE|tick|x,y,방향,이동중,다음칸틱,칸당틱,방향정한사람|id,ack|id,ack` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (438행) |
-| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (190행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` (283행) |
+| 매 틱 `STATE|tick|x,y,방향,이동중,다음칸틱,칸당틱,방향정한사람|id,ack|id,ack` 를 방의 두 사람에게 보냄 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `SendState()` (456행) |
+| 클라이언트 UDP 수신, 오래된 틱 STATE 버림 | [MazeClient/Net/Connection.cs](MazeClient/Net/Connection.cs) `UdpReceiveLoopAsync()` (190행), [MazeClient/InGame.cs](MazeClient/InGame.cs) `HandleUdpGame()` (302행) |
 | **서버 시계 추정** — 받은 틱과 도착 시각으로 "지금 서버 틱" 을 부드럽게 추정 | [MazeClient/Interpolation.cs](MazeClient/Interpolation.cs) `ServerClock.OnTick()` (28행), `Now()` (42행) |
 | **스냅샷 보간** — 100ms 전 서버 시각의 위치를 그리고, 칸과 칸 사이를 한 칸 이동 시간에 걸쳐 선형 보간, 재시작 순간이동은 보간 안 함 | 같은 파일 `Interpolator.Add()` (85행), `Sample()` (96행) |
 
@@ -131,11 +134,11 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 | 내용 | 위치 |
 |---|---|
 | 게임 상태를 바꾸는 스레드는 **틱 루프 하나뿐** (33ms 고정 간격, 다른 스레드는 `Post()` 로 일을 넘김) | [GameServer/Game/GameLoop.cs](GameServer/Game/GameLoop.cs) `Run()` (51행), `RunOneTick()` (83행) |
-| 틱마다 방향 입력 처리 → 정해진 틱이면 한 칸 전진 → 부딪혔으면 재시작 / 종점이면 클리어 → STATE 전송 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Tick()` (166행) |
-| **이동 속도는 서버가 정함** — 클라는 방향만 보내고, 한 칸 간격(`stages.step_ms`)은 서버 틱으로 셈 | 같은 파일 `StepCharacter()` (252행), [Shared/MazeRules.cs](Shared/MazeRules.cs) `StepTicks()` (62행), `TryStep()` (87행) |
-| 서버 판정 : 벽·맵 밖 → 장애물 → 코인 → 종점, 부딪히면 둘 다 재시작 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `StepCharacter()`, `Restart()` (303행) |
-| **치팅 방어 1 : 남의 키 거부** — 맡은 키가 아닌 방향은 `FOREIGN_KEY` 로 거부 | 같은 파일 `ProcessInput()` (186행, 205행) |
-| **치팅 방어 2 : 입력 속도 제한** — 토큰 버킷 (100ms 에 1번, 최대 3번 몰아서), 넘치면 `TOO_FAST` 로 거부 + `[치팅 의심]` 로그 | 같은 파일 210~219행, `Reject()` (235행), 상수는 [Shared/MazeRules.cs](Shared/MazeRules.cs) `INPUT_INTERVAL_MS`, `INPUT_BURST` |
+| 틱마다 방향 입력 처리 → 정해진 틱이면 한 칸 전진 → 부딪혔으면 재시작 / 종점이면 클리어 → STATE 전송 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `Tick()` (171행) |
+| **이동 속도는 서버가 정함** — 클라는 방향만 보내고, 한 칸 간격(`stages.step_ms`)은 서버 틱으로 셈 | 같은 파일 `StepCharacter()` (257행), [Shared/MazeRules.cs](Shared/MazeRules.cs) `StepTicks()` (73행), `TryStep()` (98행) |
+| 서버 판정 : 벽·맵 밖 → 장애물 → 코인 → 종점, 부딪히면 둘 다 재시작 | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) `StepCharacter()`, `Restart()` (308행) |
+| **치팅 방어 1 : 남의 키 거부** — 맡은 키가 아닌 방향은 `FOREIGN_KEY` 로 거부 | 같은 파일 `ProcessInput()` (191행, 210행) |
+| **치팅 방어 2 : 입력 속도 제한** — 토큰 버킷 (100ms 에 1번, 최대 3번 몰아서), 넘치면 `TOO_FAST` 로 거부 + `[치팅 의심]` 로그 | 같은 파일 215~224행, `Reject()` (240행), 상수는 [Shared/MazeRules.cs](Shared/MazeRules.cs) `INPUT_INTERVAL_MS`, `INPUT_BURST` |
 | 중복·순서 뒤바뀐 seq 버림, 재시작 대기 중 입력 무시 | 같은 파일 `ProcessInput()` |
 | **클라 예측 + 서버 재조정** — 마지막 서버 상태에서 ack 안 된 내 입력을 보낸 틱에 적용하고 지금 틱까지 한 칸씩 진행해서 그림. 새 STATE 가 오면 예측이 틀렸던 칸을 "보정" 으로 세고, ack 된 입력을 지운 뒤 다시 계산 | [MazeClient/Prediction.cs](MazeClient/Prediction.cs) `AddLocal()`, `OnServerState()` (65행), `Predict()` (82행), `Simulate()` (97행) |
 
@@ -165,7 +168,7 @@ Visual Studio 2022 에서는 `MazeEscape.sln` 을 열고 GameServer 를 시작�
 
 | 내용 | 위치 |
 |---|---|
-| 판 진행 중 로그 쌓기 — 이동 궤적 (`moves`, 그 칸으로 갈 때 방향을 정한 사람 포함), 출발 (`starts`), 코인·보석 획득 (`pickups`), 부딪힌 위치·원인 (`deaths`), 방향 입력과 거부 결과 (`inputs`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 264행 / 282행 / 311행 / 464행, `ProcessInput()`, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
+| 판 진행 중 로그 쌓기 — 이동 궤적 (`moves`, 그 칸으로 갈 때 방향을 정한 사람 포함), 출발 (`starts`), 코인·보석 획득 (`pickups`), 부딪힌 위치·원인 (`deaths`), 방향 입력과 거부 결과 (`inputs`) | [GameServer/Game/Room.cs](GameServer/Game/Room.cs) 269행 / 287행 / 316행 / 482행, `ProcessInput()`, 구조는 [GameServer/Data/MatchRecord.cs](GameServer/Data/MatchRecord.cs) `MatchLog` |
 | 판 하나 = 문서 하나 (`match_logs`, `_id` = matchId) 로 저장 (저장 큐에서 MySQL 다음에) | [GameServer/Data/MongoLog.cs](GameServer/Data/MongoLog.cs) `SaveAsync()` (64행) |
 | 인덱스 (스테이지+종료 시각, 플레이어) | 같은 파일 `InitAsync()` (32행) |
 
