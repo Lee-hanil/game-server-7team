@@ -37,6 +37,7 @@ namespace MazeEscape
         private static string _lastSignature = "";
         private static int    _lastLineCount;
         private static int    _lastWidth;
+        private static int    _lastHeight;
 
         public static void Invalidate()
         {
@@ -46,9 +47,13 @@ namespace MazeEscape
 
         public static void Present(Frame frame)
         {
-            int width;
+            int width, height;
             try { width = Math.Max(40, Console.WindowWidth - 1); }
             catch { width = 79; }
+            // 윈도우 터미널은 버퍼 높이 = 창 높이라서, 창보다 아래 줄로 커서를 옮기면 예외가 납니다.
+            // 그러면 프레임 전체를 못 그리므로 창에 들어가는 줄까지만 그립니다.
+            try { height = Math.Max(10, Math.Min(Console.WindowHeight, Console.BufferHeight)); }
+            catch { height = 30; }
 
             var sig = new StringBuilder();
             foreach (var line in frame.Lines)
@@ -57,11 +62,12 @@ namespace MazeEscape
                 sig.Append('\n');
             }
             string signature = sig.ToString();
-            if (signature == _lastSignature && width == _lastWidth) return;
+            if (signature == _lastSignature && width == _lastWidth && height == _lastHeight) return;
 
             try
             {
-                int total = Math.Max(frame.Lines.Count, _lastLineCount);
+                // 마지막 줄에 꽉 차게 쓰면 화면이 한 줄 밀려 올라가므로 창 높이 - 1 줄까지만 씁니다
+                int total = Math.Min(Math.Max(frame.Lines.Count, _lastLineCount), height - 1);
                 for (int i = 0; i < total; i++)
                 {
                     Console.SetCursorPosition(0, i);
@@ -92,6 +98,7 @@ namespace MazeEscape
             _lastSignature = signature;
             _lastLineCount = frame.Lines.Count;
             _lastWidth     = width;
+            _lastHeight    = height;
         }
 
         /// <summary>한글처럼 두 칸을 차지하는 글자를 고려해 화면 너비로 셉니다.</summary>

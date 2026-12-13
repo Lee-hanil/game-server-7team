@@ -35,6 +35,8 @@ namespace MazeEscape
         private Socket? _tcp;
         private Socket? _udp;
         private IPEndPoint? _udpServer;
+        /// <summary>서버 주소. "localhost" 같은 이름을 주면 IPv4 주소로 바꿔 둡니다.</summary>
+        private IPAddress _serverAddr = IPAddress.Loopback;
         private readonly object _sendLock = new();
         private int _tcpConnected;
         private int _udpReady;
@@ -51,8 +53,13 @@ namespace MazeEscape
         {
             try
             {
+                if (!IPAddress.TryParse(Host, out IPAddress? addr))
+                    addr = Array.Find(await Dns.GetHostAddressesAsync(Host), a => a.AddressFamily == AddressFamily.InterNetwork)
+                           ?? throw new SocketException((int)SocketError.HostNotFound);
+                _serverAddr = addr;
+
                 _tcp = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                await _tcp.ConnectAsync(IPAddress.Parse(Host), StudentConfig.TcpPort);
+                await _tcp.ConnectAsync(_serverAddr, StudentConfig.TcpPort);
                 Volatile.Write(ref _tcpConnected, 1);
                 _ = TcpReceiveLoopAsync(_tcp);
                 return true;
@@ -145,7 +152,7 @@ namespace MazeEscape
 
                 // 받기를 시작하려면 먼저 Bind 해야 합니다. 포트 0 = OS 가 빈 포트를 골라줍니다.
                 _udp.Bind(new IPEndPoint(IPAddress.Any, 0));
-                _udpServer = new IPEndPoint(IPAddress.Parse(Host), StudentConfig.UdpPort);
+                _udpServer = new IPEndPoint(_serverAddr, StudentConfig.UdpPort);
 
                 _ = UdpReceiveLoopAsync(_udp, playerId);
                 _ = HelloLoopAsync(playerId, token);

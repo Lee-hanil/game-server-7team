@@ -402,9 +402,12 @@ namespace MazeEscape
 
             if (r.Top.Count > 0)
             {
+                // 창이 작아도(윈도우 터미널 기본 30줄) 한 화면에 들어가게 결과 화면에는 TOP 5 만 보여 줍니다.
+                // 우리 팀이 6~10위면 그 줄도 같이 보여 줍니다. 전체 TOP 10 은 로비의 랭킹 화면에서 볼 수 있습니다.
+                List<RankEntry> shown = r.Top.Where(e => e.Rank <= 5 || e.MatchId == r.MatchId).ToList();
                 f.Line();
-                f.Line($"  [ {c.StageName} TOP {r.Top.Count} ]", ConsoleColor.White);
-                RenderRankTable(f, r.Top, highlightMatchId: r.MatchId);
+                f.Line($"  [ {c.StageName} TOP 5 ]  (전체 순위는 로비 3번)", ConsoleColor.White);
+                RenderRankTable(f, shown, highlightMatchId: r.MatchId);
             }
         }
 

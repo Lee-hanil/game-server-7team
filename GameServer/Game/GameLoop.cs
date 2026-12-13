@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace MazeEscape
@@ -40,8 +41,20 @@ namespace MazeEscape
         /// <summary>다른 스레드에서 게임 상태를 바꾸고 싶을 때 씁니다. 다음 틱 시작에 실행됩니다.</summary>
         public void Post(Action action) => _commands.Enqueue(action);
 
+        /// <summary>
+        /// 윈도우는 타이머 간격이 기본 15.6ms 라서 Thread.Sleep(1) 이 최대 15ms 를 잡니다.
+        /// 그러면 33ms 틱이 31~47ms 로 들쭉날쭉해지므로, 서버가 도는 동안 타이머 간격을 1ms 로 줄입니다.
+        /// (게임 서버에서 흔히 쓰는 방법. 맥·리눅스는 원래 1ms 단위라 필요 없음)
+        /// </summary>
+        [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+
         public void Start()
         {
+            if (OperatingSystem.IsWindows())
+            {
+                try { timeBeginPeriod(1); } catch { /* 없으면 기본 간격으로 돕니다 */ }
+            }
+
             _clock.Start();
             _thread = new Thread(Run) { IsBackground = true, Name = "GameLoop" };
             _thread.Start();

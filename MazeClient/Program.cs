@@ -50,7 +50,9 @@ namespace MazeEscape
         public static async Task Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
-            Console.InputEncoding  = Encoding.UTF8;
+            // 윈도우 콘솔은 입력 코드 페이지를 UTF-8(65001)로 바꾸면 한글 입력이 \0 으로 들어옵니다.
+            // 윈도우는 기본 코드 페이지로도 한글을 제대로 읽으므로 맥·리눅스에서만 바꿉니다.
+            if (!OperatingSystem.IsWindows()) Console.InputEncoding = Encoding.UTF8;
             try { Console.Title = "미로 탈출 클라이언트"; } catch { }
 
             Console.WriteLine("==============================================");
